@@ -98,3 +98,14 @@ extension MuseTests {
         XCTAssertEqual(programs[0].title, "新闻")
     }
 }
+
+extension MuseTests {
+    func testDanmakuParse() {
+        let xml = "<i><d p=\"12.5,1,25,16777215\">前方高能</d><d p=\"3.0,1,25,16777215\">第一</d></i>"
+        let items = DanmakuParser.parseXML(Data(xml.utf8))
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].text, "第一")
+        let json = "[{\"time\": 5.0, \"text\": \"好看\"}]"
+        XCTAssertEqual(DanmakuParser.parseJSON(Data(json.utf8)).first?.text, "好看")
+    }
+}
