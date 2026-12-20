@@ -161,31 +161,7 @@ struct DiscoverView: View {
                         LazyVGrid(columns: columns,
                                   spacing: 20) {
                             ForEach(sortedItems) { item in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ZStack(alignment: .topTrailing) {
-                                        AsyncImage(url: URL(string: item.poster ?? "")) { image in
-                                            image.resizable().scaledToFill()
-                                        } placeholder: {
-                                            Theme.amberGradient
-                                        }
-                                        .frame(height: 160)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                                        if let rating = item.rating {
-                                            Text(rating)
-                                                .font(.caption.bold())
-                                                .padding(.horizontal, 6).padding(.vertical, 3)
-                                                .background(Theme.amber, in: Capsule())
-                                                .foregroundStyle(.black)
-                                                .padding(6)
-                                        }
-                                    }
-                                    Text(item.title)
-                                        .font(.subheadline).lineLimit(1)
-                                    if let year = item.year {
-                                        Text(year).font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
+                                DiscoverCard(item: item)
                             }
                         }
                         .padding()
@@ -264,5 +240,55 @@ struct DiscoverView: View {
                 overview: $0.overview
             )
         }
+    }
+}
+
+
+/// Discover poster with tvOS remote-focus zoom + amber ring.
+/// Focusable on tvOS so the remote can land on it even though
+/// tapping through to a source is not wired up yet.
+struct DiscoverCard: View {
+    let item: DiscoverItem
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                AsyncImage(url: URL(string: item.poster ?? "")) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Theme.amberGradient
+                }
+                .frame(height: 160)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(Theme.amber,
+                                  lineWidth: focused ? 3.5 : 0))
+                if let rating = item.rating {
+                    Text(rating)
+                        .font(.caption.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Theme.amber, in: Capsule())
+                        .foregroundStyle(.black)
+                        .padding(6)
+                }
+            }
+            Text(item.title)
+                .font(.subheadline)
+                .foregroundStyle(focused ? Theme.amber : .primary)
+                .lineLimit(1)
+            if let year = item.year {
+                Text(year).font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        #if os(tvOS)
+        .focusable()
+        .scaleEffect(focused ? 1.09 : 1)
+        .shadow(color: focused ? Theme.amber.opacity(0.7) : .clear,
+                radius: focused ? 22 : 0, y: 8)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8),
+                   value: focused)
+        #endif
     }
 }
