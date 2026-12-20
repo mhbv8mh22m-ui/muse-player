@@ -30,7 +30,7 @@ enum SiteKind: String {
     var label: String {
         switch self {
         case .jsonCMS: return "JSON 源"
-        case .xmlCMS: return "XML 源 · 暂不支持"
+        case .xmlCMS: return "XML 源"
         case .jsPlugin: return "JS 插件源"
         case .pythonPlugin: return "Python 插件 · 暂不支持"
         case .jarPlugin: return "JAR 插件 · 暂不支持"
@@ -68,7 +68,7 @@ struct Site: Codable, Identifiable, Hashable {
 
     var isJSONCMS: Bool { kind == .jsonCMS }
     var isJSPlugin: Bool { kind == .jsPlugin }
-    var isSupported: Bool { isJSONCMS || isJSPlugin }
+    var isSupported: Bool { isJSONCMS || isJSPlugin || kind == .xmlCMS }
 
     enum CodingKeys: String, CodingKey {
         case key, name, type, api, searchable, quickSearch, ext, jar
