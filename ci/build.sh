@@ -13,6 +13,10 @@ print('icons restored')
 import base64 as b64mod
 logo=b64mod.b64decode(open('assets/logo.jpg.b64').read())
 open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(logo)
+tv=b64mod.b64decode(open('assets/tv-icon.jpg.b64').read())
+import glob
+for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/*.imagestack/*.imagestacklayer/Content.imageset'):
+    open(layer+'/tv-icon.jpg','wb').write(tv)
 print('logo restored')
 PYEOF
 brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
