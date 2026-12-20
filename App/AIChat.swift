@@ -78,6 +78,28 @@ struct AIChatView: View {
                         .padding(.horizontal)
                 }
 
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["推荐点什么", "继续看上次的", "有什么热门", "搜一下"], id: \.self) { chip in
+                            Button(chip) {
+                                if chip == "搜一下" {
+                                    input = "搜一下"
+                                } else {
+                                    input = chip
+                                    Task { await send() }
+                                }
+                            }
+                            .font(.caption)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.4)))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .padding(.bottom, 6)
+
                 HStack(spacing: 10) {
                     TextField("问问 Muse…", text: $input)
                         .padding(.horizontal, 14)
@@ -124,6 +146,21 @@ struct AIChatView: View {
             messages.append(("assistant", foundItems.isEmpty
                 ? "在你的源里没搜到「\(keyword)」，换个名字试试？"
                 : "帮你搜到了 \(foundItems.count) 个结果，点海报就能看："))
+            return
+        }
+        if text.contains("继续") {
+            if let last = store.history.first {
+                foundItems = [last.item]
+                messages.append(("assistant",
+                    "上次看到「\(last.item.title)」\(last.episodeTitle)，点海报继续："))
+            } else {
+                messages.append(("assistant", "还没有观看记录，先去点播源挑一部吧。"))
+            }
+            return
+        }
+        if text.contains("热门") {
+            messages.append(("assistant",
+                "去「发现」页有豆瓣热门榜，评分都标好了。看到想看的告诉我片名，我帮你搜源。"))
             return
         }
         if text.contains("推荐") || text.contains("看什么") {
