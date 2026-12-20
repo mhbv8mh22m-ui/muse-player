@@ -16,6 +16,33 @@ struct DiscoverView: View {
     @State private var items: [DiscoverItem] = []
     @State private var loading = false
     @State private var error: String?
+    @AppStorage("discoverLayout") private var layout = "grid3"
+    @AppStorage("discoverSort") private var sort = "hot"
+
+    private var sortedItems: [DiscoverItem] {
+        switch sort {
+        case "rating":
+            return items.sorted {
+                (Double($0.rating ?? "") ?? 0) > (Double($1.rating ?? "") ?? 0)
+            }
+        case "year":
+            return items.sorted { ($0.year ?? "") > ($1.year ?? "") }
+        default:
+            return items
+        }
+    }
+
+    private var columns: [GridItem] {
+        switch layout {
+        case "grid2":
+            return [GridItem(.flexible(), spacing: 16),
+                    GridItem(.flexible(), spacing: 16)]
+        case "grid4":
+            return Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+        default:
+            return Array(repeating: GridItem(.flexible(), spacing: 14), count: 3)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -27,6 +54,32 @@ struct DiscoverView: View {
                 .pickerStyle(.segmented)
                 .padding()
 
+                HStack(spacing: 8) {
+                    ForEach([("grid2", "大海报"), ("grid3", "三列"),
+                             ("grid4", "四列"), ("list", "列表")],
+                            id: \.0) { value, label in
+                        Button(label) { layout = value }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(layout == value
+                                        ? Theme.amber : Color.white.opacity(0.1),
+                                        in: Capsule())
+                            .foregroundStyle(layout == value ? .black : .primary)
+                            .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Menu {
+                        Button("热度排序") { sort = "hot" }
+                        Button("评分排序") { sort = "rating" }
+                        Button("年份排序") { sort = "year" }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .foregroundStyle(Theme.amber)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+
                 if loading {
                     Spacer()
                     ProgressView("加载中…").tint(Theme.amber)
@@ -35,9 +88,33 @@ struct DiscoverView: View {
                     EmptyHint(title: "加载失败", message: error)
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 16)],
+                      if layout == "list" {
+                        LazyVStack(spacing: 12) {
+                            ForEach(sortedItems) { item in
+                                HStack(spacing: 12) {
+                                    AsyncImage(url: URL(string: item.poster ?? "")) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: { Theme.amberGradient }
+                                    .frame(width: 56, height: 80)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(item.title).font(.headline)
+                                        Text([item.year, item.rating.map { "评分 " + $0 }]
+                                            .compactMap { $0 }.joined(separator: " · "))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(10)
+                                .glassCard()
+                            }
+                        }
+                        .padding()
+                      } else {
+                        LazyVGrid(columns: columns,
                                   spacing: 20) {
-                            ForEach(items) { item in
+                            ForEach(sortedItems) { item in
                                 VStack(alignment: .leading, spacing: 6) {
                                     ZStack(alignment: .topTrailing) {
                                         AsyncImage(url: URL(string: item.poster ?? "")) { image in
@@ -66,6 +143,7 @@ struct DiscoverView: View {
                             }
                         }
                         .padding()
+                      }
                     }
                 }
             }
