@@ -717,12 +717,6 @@ struct ResolvePlayView: View {
                     ),
                     headers: resolved.headers
                 )
-                if resolved.needsSniffing {
-                    Text("插件返回的是待解析的页面地址，Muse 暂未做网页嗅探，可能无法直接播放。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal)
-                }
               }
             } else if let error {
                 EmptyHint(title: "播放地址解析失败", message: error)
@@ -732,11 +726,18 @@ struct ResolvePlayView: View {
         }
         .task {
             do {
-                resolved = try await APIClient.resolvePlay(
+                var result = try await APIClient.resolvePlay(
                     site: store.site(forKey: item.siteKey),
                     flag: episode.sourceName,
                     episodeURL: episode.urlString
                 )
+                if result.needsSniffing {
+                    result.url = try await Sniffer.sniff(
+                        pageURL: result.url, headers: result.headers
+                    )
+                    result.needsSniffing = false
+                }
+                resolved = result
             } catch {
                 self.error = error.localizedDescription
             }
