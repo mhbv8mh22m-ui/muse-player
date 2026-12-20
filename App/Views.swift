@@ -756,7 +756,7 @@ struct SettingsView: View {
     private var header: some View {
         VStack(spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 22)
+                Circle()
                     .fill(Theme.amberGradient)
                     .frame(width: 76, height: 76)
                     .shadow(color: Theme.amber.opacity(0.55), radius: 20)
