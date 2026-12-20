@@ -119,6 +119,7 @@ private var posterColumns: [GridItem] {
 
 struct PosterCard: View {
     let item: VodItem
+    @State private var pressed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -149,8 +150,30 @@ struct PosterCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .allowsHitTesting(false)
             }
-            .shadow(color: Theme.amber.opacity(0.35), radius: 16, y: 8)
-            .shadow(color: .black.opacity(0.6), radius: 10, y: 6)
+            .shadow(color: Theme.amber.opacity(0.45), radius: 20, y: 10)
+            .shadow(color: .black.opacity(0.65), radius: 12, y: 6)
+            .overlay(alignment: .topTrailing) {
+                if let score = item.score, !score.isEmpty, score != "0.0" {
+                    Text(score)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
+                        .foregroundStyle(Theme.amber)
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.55)],
+                               startPoint: .center, endPoint: .bottom)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(pressed ? 0.96 : 1)
+            .rotation3DEffect(.degrees(pressed ? -4 : 0),
+                              axis: (x: 1, y: 0, z: 0), perspective: 0.5)
+            .animation(.spring(response: 0.3), value: pressed)
+            .onLongPressGesture(minimumDuration: 0.01, pressing: { pressed = $0 }) {}
             .overlay(alignment: .bottomLeading) {
                 if let remarks = item.remarks, !remarks.isEmpty {
                     Text(remarks)
