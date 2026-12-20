@@ -118,6 +118,47 @@ struct NowView: View {
                     }
                     .padding(.horizontal)
 
+
+                    if let featured = store.history.first?.item ?? store.favorites.first,
+                       let pic = featured.pic, let picURL = URL(string: pic) {
+                        NavigationLink {
+                            DetailView(item: featured)
+                        } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                AsyncImage(url: picURL) { image in
+                                    image.resizable().aspectRatio(16 / 9, contentMode: .fill)
+                                } placeholder: {
+                                    Color.white.opacity(0.06).aspectRatio(16 / 9, contentMode: .fill)
+                                }
+                                LinearGradient(
+                                    colors: [.clear, .black.opacity(0.85)],
+                                    startPoint: .center, endPoint: .bottom
+                                )
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(featured.title)
+                                        .font(.title.bold())
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "play.fill")
+                                        Text("立即播放").fontWeight(.bold)
+                                    }
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 18).padding(.vertical, 9)
+                                    .background(Theme.amberGradient, in: Capsule())
+                                    .shadow(color: Theme.amber.opacity(0.5), radius: 12)
+                                }
+                                .padding(20)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .overlay(RoundedRectangle(cornerRadius: 20)
+                                .strokeBorder(.white.opacity(0.12)))
+                            .shadow(color: .black.opacity(0.6), radius: 16, y: 10)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal)
+                    }
+
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
                             title: "还没有订阅",
@@ -381,6 +422,26 @@ struct DetailView: View {
                 } else if item.episodeGroups.isEmpty {
                     EmptyHint(title: "没有可播放的剧集", message: "这个来源没有返回播放地址。")
                 } else {
+
+                    if let firstGroup = item.episodeGroups.first,
+                       let firstEpisode = firstGroup.episodes.first {
+                        NavigationLink {
+                            ResolvePlayView(item: item, episode: firstEpisode)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("立即播放").fontWeight(.bold)
+                            }
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Theme.amberGradient,
+                                        in: RoundedRectangle(cornerRadius: 14))
+                            .shadow(color: Theme.amber.opacity(0.45), radius: 12)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     ForEach(item.episodeGroups, id: \.source) { group in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(group.source).font(.headline)
