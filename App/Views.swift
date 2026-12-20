@@ -729,118 +729,17 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("导入 TVBox 订阅") {
-                    TextField("订阅地址（JSON）", text: $subscriptionURL)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        #endif
-                    Button("导入订阅") {
-                        run {
-                            try await store.importSubscription(urlString: subscriptionURL)
-                            subscriptionURL = ""
-                            let jsCount = store.allSites.filter(\.isJSPlugin).count
-                            let jsonCount = store.allSites.filter(\.isJSONCMS).count
-                            return "订阅导入成功，共 \(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
-                        }
-                    }
-                    .disabled(busy || subscriptionURL.isEmpty)
-
-                    if !store.subscriptions.isEmpty {
-                        Button("从订阅拉取直播列表") {
-                            run {
-                                let count = await store.importSubscriptionLives()
-                                return count > 0
-                                    ? "已导入 \(count) 个直播列表。"
-                                    : "订阅里没有可用的直播列表。"
-                            }
-                        }
-                        .disabled(busy)
-                    }
+            ScrollView {
+                VStack(spacing: 18) {
+                    header
+                    subscriptionCard
+                    liveCard
+                    if !store.subscriptions.isEmpty { importedCard }
+                    pluginCard
+                    aboutCard
                 }
-
-                Section("导入直播列表（M3U / TXT）") {
-                    TextField("名称（可选）", text: $playlistName)
-                    TextField("列表地址", text: $playlistURL)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        #endif
-                    Button("导入直播列表") {
-                        run {
-                            try await store.importPlaylist(
-                                urlString: playlistURL, name: playlistName
-                            )
-                            playlistURL = ""
-                            playlistName = ""
-                            return "直播列表导入成功，共 \(store.allChannels.count) 个频道。"
-                        }
-                    }
-                    .disabled(busy || playlistURL.isEmpty)
-                }
-
-                if !store.subscriptions.isEmpty {
-                    Section("已导入的订阅") {
-                        ForEach(store.subscriptions) { subscription in
-                            VStack(alignment: .leading) {
-                                Text(subscription.name)
-                                Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .onDelete { store.subscriptions.remove(atOffsets: $0) }
-                    }
-                }
-
-                if !store.playlists.isEmpty {
-                    Section("已导入的直播列表") {
-                        ForEach(store.playlists) { playlist in
-                            VStack(alignment: .leading) {
-                                Text(playlist.name)
-                                Text("\(playlist.channels.count) 个频道")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .onDelete { store.playlists.remove(atOffsets: $0) }
-                    }
-                }
-
-                Section("插件源") {
-                    Button("添加内置示例 JS 插件") {
-                        store.addSamplePlugin()
-                        message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"
-                    }
-                    Text("JS 插件源（type: 3 的 .js 蜘蛛与 drpy 规则源）会在本机 JavaScriptCore 里运行。JAR（Android DEX）与 Python 插件暂不支持，来源列表里会标注。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                Section("试播") {
-                    NavigationLink {
-                        PlayerView(
-                            title: "Apple 示例流",
-                            urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
-                        )
-                    } label: {
-                        Label("播放 Apple 官方 HLS 示例", systemImage: "play.circle")
-                    }
-                }
-
-                Section {
-                    Text("Muse 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                .padding()
             }
-            #if !os(tvOS)
-            .scrollContentBackground(.hidden)
-            #endif
             .cinemaBackground()
             .navigationTitle("设置")
             .alert("提示", isPresented: Binding(
@@ -851,6 +750,191 @@ struct SettingsView: View {
             } message: {
                 Text(message ?? "")
             }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(Theme.amberGradient)
+                    .frame(width: 76, height: 76)
+                    .shadow(color: Theme.amber.opacity(0.55), radius: 20)
+                Image(systemName: "play.fill")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(.black)
+                    .offset(x: 3)
+            }
+            Text("M U S E")
+                .font(.title2.bold())
+                .tracking(6)
+            Text("你的私人影院")
+                .font(.caption)
+                .foregroundStyle(Theme.amber)
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func card<Content: View>(_ title: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.amber)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18)
+            .strokeBorder(.white.opacity(0.08)))
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func amberButton(_ title: String, disabled: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle")
+                Text(title).fontWeight(.semibold)
+            }
+            .foregroundStyle(disabled ? .secondary : Theme.amber)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private var subscriptionCard: some View {
+        card("订阅源") {
+            field("订阅地址（JSON）", text: $subscriptionURL)
+            amberButton("添加订阅源", disabled: busy || subscriptionURL.isEmpty) {
+                run {
+                    try await store.importSubscription(urlString: subscriptionURL)
+                    subscriptionURL = ""
+                    let jsCount = store.allSites.filter(\.isJSPlugin).count
+                    let jsonCount = store.allSites.filter(\.isJSONCMS).count
+                    return "订阅导入成功，共 \(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
+                }
+            }
+            if !store.subscriptions.isEmpty {
+                amberButton("从订阅拉取直播列表", disabled: busy) {
+                    run {
+                        let count = await store.importSubscriptionLives()
+                        return count > 0
+                            ? "已导入 \(count) 个直播列表。"
+                            : "订阅里没有可用的直播列表。"
+                    }
+                }
+            }
+        }
+    }
+
+    private var liveCard: some View {
+        card("直播播放列表") {
+            field("名称（可选）", text: $playlistName)
+            field("列表地址（M3U / TXT）", text: $playlistURL)
+            amberButton("添加直播源", disabled: busy || playlistURL.isEmpty) {
+                run {
+                    try await store.importPlaylist(
+                        urlString: playlistURL, name: playlistName
+                    )
+                    playlistURL = ""
+                    playlistName = ""
+                    return "直播列表导入成功，共 \(store.allChannels.count) 个频道。"
+                }
+            }
+            ForEach(store.playlists) { playlist in
+                HStack {
+                    Image(systemName: "tv")
+                        .foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading) {
+                        Text(playlist.name)
+                        Text("\(playlist.channels.count) 个频道")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        store.playlists.removeAll { $0.id == playlist.id }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var importedCard: some View {
+        card("已导入的订阅") {
+            ForEach(store.subscriptions) { subscription in
+                HStack {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading) {
+                        Text(subscription.name)
+                        Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        store.subscriptions.removeAll { $0.id == subscription.id }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var pluginCard: some View {
+        card("插件源") {
+            amberButton("添加内置示例 JS 插件", disabled: false) {
+                store.addSamplePlugin()
+                message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"
+            }
+            Text("JS 插件源（type: 3 的 .js 蜘蛛与 drpy 规则源）会在本机运行。JAR 与 Python 插件暂不支持，来源列表里会标注。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var aboutCard: some View {
+        card("关于") {
+            NavigationLink {
+                PlayerView(
+                    title: "Apple 示例流",
+                    urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
+                )
+            } label: {
+                HStack {
+                    Image(systemName: "play.circle")
+                        .foregroundStyle(Theme.amber)
+                    Text("播放 Apple 官方 HLS 示例")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            Text("Muse 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
