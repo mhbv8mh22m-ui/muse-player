@@ -762,6 +762,8 @@ struct SettingsView: View {
     @State private var playlistName = ""
     @State private var busy = false
     @State private var message: String?
+    @State private var speedResults: [(name: String, ms: Int?)] = []
+    @State private var testing = false
 
     var body: some View {
         NavigationStack {
@@ -772,6 +774,7 @@ struct SettingsView: View {
                     liveCard
                     if !store.subscriptions.isEmpty { importedCard }
                     pluginCard
+                    speedCard
                     aboutCard
                 }
                 .padding()
@@ -956,6 +959,52 @@ struct SettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
+    }
+
+
+    private var speedCard: some View {
+        card("源测速") {
+            amberButton(testing ? "测速中…" : "测试所有源速度",
+                        disabled: testing || store.supportedSites.isEmpty) {
+                Task { await testSpeed() }
+            }
+            ForEach(speedResults, id: \.name) { result in
+                HStack {
+                    Text(result.name).lineLimit(1)
+                    Spacer()
+                    if let ms = result.ms {
+                        Text("\(ms) ms")
+                            .foregroundStyle(ms < 800 ? .green : (ms < 2000 ? Theme.amber : .red))
+                            .font(.caption.bold())
+                    } else {
+                        Text("失败").foregroundStyle(.red).font(.caption.bold())
+                    }
+                }
+            }
+        }
+    }
+
+    private func testSpeed() async {
+        testing = true
+        speedResults = []
+        await withTaskGroup(of: (String, Int?).self) { group in
+            for site in store.supportedSites {
+                group.addTask {
+                    let start = Date()
+                    do {
+                        _ = try await APIClient.catalog(site: site, categoryId: nil, page: 1)
+                        return (site.name, Int(Date().timeIntervalSince(start) * 1000))
+                    } catch {
+                        return (site.name, nil)
+                    }
+                }
+            }
+            for await result in group {
+                speedResults.append(result)
+            }
+        }
+        speedResults.sort { ($0.ms ?? Int.max) < ($1.ms ?? Int.max) }
+        testing = false
     }
 
     private var aboutCard: some View {
