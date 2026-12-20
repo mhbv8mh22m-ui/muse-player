@@ -521,6 +521,11 @@ struct SearchView: View {
     @State private var results: [VodItem] = []
     @State private var searching = false
     @State private var searched = false
+    @AppStorage("searchHistory") private var historyRaw = ""
+
+    private var history: [String] {
+        historyRaw.split(separator: "\n").map(String.init)
+    }
 
     var body: some View {
         NavigationStack {
@@ -530,6 +535,33 @@ struct SearchView: View {
                         title: "还没有可搜索的来源",
                         message: "先在「设置」导入 TVBox 订阅。支持 JSON 接口源和 JS 插件源。"
                     )
+                } else if !searched && !history.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                Text("搜索历史").font(.headline)
+                                Spacer()
+                                Button("清空") { historyRaw = "" }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)],
+                                      alignment: .leading, spacing: 10) {
+                                ForEach(history, id: \.self) { term in
+                                    Button(term) {
+                                        keyword = term
+                                        Task { await search() }
+                                    }
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(.white.opacity(0.07), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding()
+                    }
                 } else if searching && results.isEmpty {
                     ProgressView("正在所有来源中搜索…")
                 } else if searched && results.isEmpty {
@@ -565,6 +597,9 @@ struct SearchView: View {
         searching = true
         searched = true
         results = []
+        var terms = history.filter { $0 != query }
+        terms.insert(query, at: 0)
+        historyRaw = terms.prefix(12).joined(separator: "\n")
 
         // Query every supported source at once; results stream in as they arrive.
         await withTaskGroup(of: [VodItem].self) { group in
