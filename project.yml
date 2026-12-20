@@ -36,6 +36,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - target: MuseWidget
+        embed: true
 
   Muse-macOS:
     type: application
@@ -88,3 +91,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.tests
         GENERATE_INFOPLIST_FILE: true
+
+  MuseWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+    info:
+      path: Generated/MuseWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Muse
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
