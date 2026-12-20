@@ -205,6 +205,7 @@ struct DownloadsView: View {
                         }
                     }
                     .listRowBackground(Color.clear)
+                    #if !os(tvOS)
                     .swipeActions {
                         Button(role: .destructive) {
                             manager.remove(record)
@@ -212,6 +213,7 @@ struct DownloadsView: View {
                             Label("删除", systemImage: "trash")
                         }
                     }
+                    #endif
                 }
                 #if !os(tvOS)
                 .scrollContentBackground(.hidden)
