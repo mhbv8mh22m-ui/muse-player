@@ -117,20 +117,7 @@ struct PlayerView: View {
                                 .padding(.bottom, 48)
                         }
                     }
-                .overlay {
-                    if !seekHint.isEmpty {
-                        Label(seekHint,
-                              systemImage: seekHint.hasPrefix("快进")
-                                  ? "goforward.10" : "gobackward.10")
-                            .font(.title3.bold())
-                            .padding(.horizontal, 18).padding(.vertical, 10)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(
-                                Theme.amber.opacity(0.6)))
-                            .foregroundStyle(Theme.amber)
-                            .transition(.opacity)
-                    }
-                }
+                .overlay { seekHintView }
                 #if os(tvOS)
                 // Siri Remote: swipe/click left-right to seek ±10s,
                 // play/pause button toggles. AVPlayerViewController also
@@ -233,6 +220,21 @@ struct PlayerView: View {
         }
         .onAppear(perform: start)
         .onDisappear(perform: stop)
+    }
+
+    @ViewBuilder
+    private var seekHintView: some View {
+        if !seekHint.isEmpty {
+            Label(seekHint,
+                  systemImage: seekHint.hasPrefix("快进")
+                      ? "goforward.10" : "gobackward.10")
+                .font(.title3.bold())
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
+                .foregroundStyle(Theme.amber)
+                .transition(.opacity)
+        }
     }
 
     private func start() {
