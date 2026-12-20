@@ -671,7 +671,17 @@ struct LiveView: View {
                                                 urlString: channel.urlString
                                             )
                                         } label: {
-                                            Label(channel.name, systemImage: "tv")
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Label(channel.name, systemImage: "tv")
+                                                if let tvgId = channel.tvgId,
+                                                   let now = EPGParser.nowPlaying(
+                                                       store.epgPrograms, channel: tvgId) {
+                                                    Text("正在播：\(now.title)")
+                                                        .font(.caption)
+                                                        .foregroundStyle(Theme.amber)
+                                                        .lineLimit(1)
+                                                }
+                                            }
                                         }
                                         Spacer()
                                         Button {
@@ -776,6 +786,7 @@ struct SettingsView: View {
                     pluginCard
                     speedCard
                     aboutCard
+                    aboutCard2
                 }
                 .padding()
             }
@@ -1008,6 +1019,24 @@ struct SettingsView: View {
     }
 
     private var aboutCard: some View {
+        card("下载") {
+            NavigationLink {
+                DownloadsView()
+            } label: {
+                HStack {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Theme.amber)
+                    Text("我的下载")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var aboutCard2: some View {
         card("关于") {
             NavigationLink {
                 PlayerView(
