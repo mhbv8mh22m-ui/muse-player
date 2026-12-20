@@ -12,7 +12,7 @@ struct PlayerView: View {
 
     @EnvironmentObject private var store: Store
     @State private var player: AVPlayer?
-    @State private var rate: Float = 1.0
+    @AppStorage("playbackRate") private var rate: Double = 1.0
     @State private var timeObserver: Any?
 
     var body: some View {
@@ -55,10 +55,10 @@ struct PlayerView: View {
                 Menu {
                     ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { value in
                         Button {
-                            rate = value
-                            player?.rate = value
+                            rate = Double(value)
+                            player?.rate = Float(value)
                         } label: {
-                            if rate == value {
+                            if rate == Double(value) {
                                 Label("\(value, specifier: "%g")×", systemImage: "checkmark")
                             } else {
                                 Text("\(value, specifier: "%g")×")
@@ -93,7 +93,7 @@ struct PlayerView: View {
             }
         }
         avPlayer.play()
-        avPlayer.rate = rate
+        avPlayer.rate = Float(rate)
 
         // Save VOD progress every 5 seconds.
         timeObserver = avPlayer.addPeriodicTimeObserver(
