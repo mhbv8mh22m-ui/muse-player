@@ -15,11 +15,27 @@ struct PlayerView: View {
     @State private var player: AVPlayer?
     @AppStorage("playbackRate") private var rate: Double = 1.0
     @State private var timeObserver: Any?
+    @State private var cues: [SubtitleCue] = []
+    @State private var currentCue = ""
+    @State private var subtitleURL = ""
+    @State private var showSubtitlePrompt = false
 
     var body: some View {
         Group {
             if let player {
                 VideoPlayer(player: player)
+                    .overlay(alignment: .bottom) {
+                        if !currentCue.isEmpty {
+                            Text(currentCue)
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.black.opacity(0.65),
+                                            in: RoundedRectangle(cornerRadius: 8))
+                                .padding(.bottom, 48)
+                        }
+                    }
             } else {
                 ZStack {
                     Color.black.ignoresSafeArea()
@@ -70,6 +86,16 @@ struct PlayerView: View {
                     Label("\(rate, specifier: "%g")×", systemImage: "gauge.with.dots.needle.33percent")
                 }
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button { showSubtitlePrompt = true } label: {
+                    Image(systemName: "captions.bubble")
+                }
+            }
+        }
+        .alert("加载字幕", isPresented: $showSubtitlePrompt) {
+            TextField("字幕地址（.srt / .vtt）", text: $subtitleURL)
+            Button("加载") { Task { await loadSubtitles() } }
+            Button("取消", role: .cancel) {}
         }
         .onAppear(perform: start)
         .onDisappear(perform: stop)
@@ -104,6 +130,13 @@ struct PlayerView: View {
             forInterval: CMTime(seconds: 5, preferredTimescale: 600),
             queue: .main
         ) { time in
+            Task { @MainActor in
+                if !cues.isEmpty {
+                    currentCue = cues.first {
+                        $0.start <= time.seconds && time.seconds <= $0.end
+                    }?.text ?? ""
+                }
+            }
             guard let vodItem, let episode else { return }
             Task { @MainActor in
                 store.recordProgress(
@@ -112,6 +145,13 @@ struct PlayerView: View {
                 )
             }
         }
+    }
+
+    private func loadSubtitles() async {
+        let url = subtitleURL.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty,
+              let text = try? await APIClient.fetchText(url) else { return }
+        cues = SubtitleParser.parse(text)
     }
 
     private func stop() {
