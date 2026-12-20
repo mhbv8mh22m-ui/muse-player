@@ -31,7 +31,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         }
     }
     /// Default bottom bar: 助手 / 发现 / 设置 / 点播源(现在播放含来源) / 现在播放
-    static let defaultTabs = "assistant,discover,settings,sources,now"
+    static let defaultTabs = "now,sources,assistant,discover,settings"
 }
 
 @main
@@ -40,6 +40,7 @@ struct MuseApp: App {
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
+    @State private var selection: AppTab = .now
 
     init() {
         #if os(iOS) || os(tvOS)
@@ -56,7 +57,7 @@ struct MuseApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView {
+            TabView(selection: $selection) {
                 ForEach(tabs) { tab in
                     Group {
                         switch tab {
@@ -71,9 +72,12 @@ struct MuseApp: App {
                         case .assistant: AIChatView()
                         }
                     }
-                    .tabItem { Label(tab.title, systemImage: tab.icon) }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(tab)
                 }
+            }
+            .overlay(alignment: .bottom) {
+                GlassTabBar(tabs: tabs, selection: $selection)
             }
             .environmentObject(store)
             .tint(Theme.amber)
@@ -82,5 +86,92 @@ struct MuseApp: App {
                 appearance == "light" ? .light
                     : appearance == "auto" ? nil : .dark)
         }
+    }
+}
+
+
+/// Custom glass bottom bar: Muse's animated avatar sits raised in the
+/// center (breathing + rotating glow ring), other tabs flank it.
+struct GlassTabBar: View {
+    let tabs: [AppTab]
+    @Binding var selection: AppTab
+    @State private var breathe = false
+    @State private var spin = false
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(tabs) { tab in
+                if tab == .assistant {
+                    assistantButton
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Button {
+                        selection = tab
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: 20))
+                            Text(tab.title)
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(selection == tab ? Theme.amber : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Theme.amber.opacity(0.35))
+                .frame(height: 0.8)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                breathe = true
+            }
+            withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) {
+                spin = true
+            }
+        }
+    }
+
+    private var assistantButton: some View {
+        Button {
+            selection = .assistant
+        } label: {
+            VStack(spacing: 3) {
+                ZStack {
+                    Circle()
+                        .strokeBorder(
+                            AngularGradient(
+                                colors: [Theme.amber, .clear, Theme.amberDeep, .clear, Theme.amber],
+                                center: .center),
+                            lineWidth: 2.5)
+                        .frame(width: 58, height: 58)
+                        .rotationEffect(.degrees(spin ? 360 : 0))
+                    Image("Avatar")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 50, height: 50)
+                        .clipShape(Circle())
+                        .scaleEffect(breathe ? 1.06 : 0.96)
+                        .offset(y: breathe ? -2 : 1)
+                        .shadow(color: Theme.amber.opacity(0.65),
+                                radius: breathe ? 14 : 7)
+                }
+                .offset(y: -14)
+                Text("助手")
+                    .font(.caption2)
+                    .foregroundStyle(selection == .assistant ? Theme.amber : .secondary)
+                    .offset(y: -12)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
