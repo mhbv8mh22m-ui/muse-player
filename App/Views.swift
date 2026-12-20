@@ -774,6 +774,7 @@ struct SettingsView: View {
     @State private var message: String?
     @State private var speedResults: [(name: String, ms: Int?)] = []
     @State private var testing = false
+    @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
 
     var body: some View {
         NavigationStack {
@@ -786,6 +787,7 @@ struct SettingsView: View {
                     pluginCard
                     speedCard
                     aboutCard
+                    downloadCard
                     aboutCard2
                 }
                 .padding()
@@ -1019,6 +1021,23 @@ struct SettingsView: View {
     }
 
     private var aboutCard: some View {
+        card("播放") {
+            HStack {
+                Text("自动跳过片头")
+                Spacer()
+                Picker("", selection: $skipIntro) {
+                    Text("关").tag(0.0)
+                    Text("30 秒").tag(30.0)
+                    Text("60 秒").tag(60.0)
+                    Text("90 秒").tag(90.0)
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+        }
+    }
+
+    private var downloadCard: some View {
         card("下载") {
             NavigationLink {
                 DownloadsView()
