@@ -52,8 +52,37 @@ enum Theme {
 }
 
 extension View {
+    /// Frosted-glass (毛玻璃) card: blur material + light edge + soft shadow.
+    func glassCard(cornerRadius: CGFloat = 18) -> some View {
+        background(.ultraThinMaterial,
+                   in: RoundedRectangle(cornerRadius: cornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: cornerRadius)
+            .strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.35),
+                                        .white.opacity(0.05)],
+                               startPoint: .topLeading,
+                               endPoint: .bottomTrailing),
+                lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+    }
+
     func cinemaBackground() -> some View {
-        background(Theme.background.ignoresSafeArea())
+        background {
+            ZStack {
+                Theme.background
+                Circle()
+                    .fill(Theme.amber.opacity(0.20))
+                    .frame(width: 340, height: 340)
+                    .blur(radius: 90)
+                    .offset(x: -140, y: -260)
+                Circle()
+                    .fill(Theme.amberDeep.opacity(0.16))
+                    .frame(width: 300, height: 300)
+                    .blur(radius: 90)
+                    .offset(x: 160, y: 300)
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -524,7 +553,7 @@ struct DetailView: View {
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(
-                                                .white.opacity(0.08),
+                                                .ultraThinMaterial,
                                                 in: RoundedRectangle(cornerRadius: 10)
                                             )
                                             .overlay(RoundedRectangle(cornerRadius: 10)
@@ -601,7 +630,7 @@ struct SearchView: View {
                                     }
                                     .font(.subheadline)
                                     .padding(.horizontal, 14).padding(.vertical, 8)
-                                    .background(.white.opacity(0.07), in: Capsule())
+                                    .background(.ultraThinMaterial, in: Capsule())
                                     .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
                                     .buttonStyle(.plain)
                                 }
@@ -884,9 +913,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18)
-            .strokeBorder(.white.opacity(0.08)))
+        .glassCard()
     }
 
     private func field(_ placeholder: String, text: Binding<String>) -> some View {
