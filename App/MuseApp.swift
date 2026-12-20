@@ -61,6 +61,11 @@ struct MuseApp: App {
                 SplashView()
                     .transition(.opacity)
                     .zIndex(10)
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.4)) {
+                            showSplash = false
+                        }
+                    }
             }
           }
           .task {
