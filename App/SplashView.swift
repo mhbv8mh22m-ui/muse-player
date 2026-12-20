@@ -1,8 +1,12 @@
 import AVFoundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Launch animation: Muse walks out of the icon, climbs onto the
-/// MUSE letters and sits down (bundled video, muted).
+/// MUSE letters and sits down (bundled video, sound effects only,
+/// no voice-over).
 struct SplashView: View {
     var body: some View {
         ZStack {
@@ -22,6 +26,37 @@ struct SplashView: View {
     }
 }
 
+#if os(macOS)
+private struct SplashVideo: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor
+        let player = AVPlayer(url: url)
+        player.isMuted = false
+        let layer = AVPlayerLayer(player: player)
+        layer.videoGravity = .resizeAspectFill
+        view.layer?.addSublayer(layer)
+        context.coordinator.player = player
+        context.coordinator.layer = layer
+        player.play()
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.layer?.frame = view.bounds
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var player: AVPlayer?
+        var layer: AVPlayerLayer?
+    }
+}
+#else
 private struct SplashVideo: UIViewRepresentable {
     let url: URL
 
@@ -50,3 +85,4 @@ private struct SplashVideo: UIViewRepresentable {
         var layer: AVPlayerLayer?
     }
 }
+#endif
