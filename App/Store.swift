@@ -7,7 +7,8 @@ final class Store: ObservableObject {
     @Published var favorites: [VodItem] = [] { didSet { save(favorites, key: "favorites") } }
     @Published var favoriteChannels: [LiveChannel] = [] { didSet { save(favoriteChannels, key: "favoriteChannels") } }
     @Published var history: [HistoryEntry] = [] { didSet { save(history, key: "history") } }
-    @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
+    @Published var drives: [DriveRecord] = []
+    @Published var epgPrograms: [EPGProgram] = [] { didSet { save(drives, key: "drives") } }
 
     private var loading = true
 
@@ -61,6 +62,10 @@ final class Store: ObservableObject {
         let trimmed = urlString.trimmingCharacters(in: .whitespaces)
         let text = try await APIClient.fetchText(trimmed)
         let channels = PlaylistParser.parse(text)
+        if let epg = PlaylistParser.epgURL(in: text),
+           let data = try? await APIClient.fetchData(epg) {
+            epgPrograms = EPGParser.parse(data)
+        }
         guard !channels.isEmpty else { throw PlayerError.emptyResponse }
         let record = PlaylistRecord(
             name: name.isEmpty ? (URL(string: trimmed)?.host ?? "直播列表") : name,
