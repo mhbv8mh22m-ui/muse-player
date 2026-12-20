@@ -1,0 +1,26 @@
+#!/bin/bash
+set -u
+python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
+python3 - <<'PYEOF'
+import json, subprocess, os
+d='App/Assets.xcassets/AppIcon.appiconset'
+data=json.load(open(os.path.join(d,'Contents.json')))
+for img in data['images']:
+    size=float(img['size'].split('x')[0]); scale=int(img['scale'][0]); px=int(round(size*scale))
+    out=os.path.join(d,img['filename'])
+    subprocess.run(['sips','-z',str(px),str(px),'/tmp/icon-512.jpg','--out',out],check=True,capture_output=True)
+print('icons restored')
+PYEOF
+brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
+xcodegen generate
+fail=0
+for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS" "Muse-macOS|platform=macOS"; do
+  scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
+  echo "=== Building $scheme ==="
+  xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" CODE_SIGNING_ALLOWED=NO build > "/tmp/$scheme.log" 2>&1
+  code=$?
+  grep -E "error:" "/tmp/$scheme.log" | head -30 | while IFS= read -r line; do echo "::error::$scheme $line"; done
+  tail -5 "/tmp/$scheme.log"
+  if [ $code -ne 0 ]; then echo "::error::$scheme BUILD FAILED"; fail=1; else echo "$scheme BUILD SUCCEEDED"; fi
+done
+exit $fail
