@@ -367,6 +367,53 @@ struct NowView: View {
     }
 }
 
+// MARK: - Sources (点播源)
+
+struct SourcesView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.allSites.isEmpty {
+                    EmptyHint(title: "还没有点播源",
+                              message: "先在「设置」导入 TVBox 订阅。")
+                } else {
+                    ScrollView {
+                        VStack(spacing: 10) {
+                            ForEach(store.allSites) { site in
+                                NavigationLink {
+                                    CatalogView(site: site)
+                                } label: {
+                                    HStack {
+                                        Image(systemName: "antenna.radiowaves.left.and.right")
+                                            .foregroundStyle(Theme.amber)
+                                        Text(site.name)
+                                        Spacer()
+                                        Text(site.kind.label)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 14)
+                                    .padding(.horizontal, 16)
+                                    .glassCard(cornerRadius: 16)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding()
+                    }
+                }
+            }
+            .cinemaBackground()
+            .navigationTitle("点播源")
+        }
+    }
+}
+
 // MARK: - Catalog (one source)
 
 struct CatalogView: View {
@@ -882,6 +929,7 @@ struct SettingsView: View {
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("tmdbKey") private var tmdbKey = ""
+    @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
 
     var body: some View {
         NavigationStack {
@@ -894,6 +942,7 @@ struct SettingsView: View {
                     pluginCard
                     speedCard
                     aboutCard
+                    discoverCard
                     aiCard
                     playCard
                     downloadCard
@@ -1128,6 +1177,30 @@ struct SettingsView: View {
     }
 
     private var aboutCard: some View {
+        card("底部栏") {
+            Text("勾选要显示在底部栏的页面，顺序按列表排列。")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(AppTab.allCases) { tab in
+                Toggle(isOn: Binding(
+                    get: { visibleTabs.split(separator: ",").contains(Substring(tab.rawValue)) },
+                    set: { on in
+                        var current = visibleTabs.split(separator: ",").map(String.init)
+                        if on {
+                            if !current.contains(tab.rawValue) { current.append(tab.rawValue) }
+                        } else {
+                            current.removeAll { $0 == tab.rawValue }
+                        }
+                        visibleTabs = current.joined(separator: ",")
+                    }
+                )) {
+                    Label(tab.title, systemImage: tab.icon)
+                }
+                .tint(Theme.amber)
+            }
+        }
+    }
+
+    private var discoverCard: some View {
         card("发现") {
             Text("豆瓣热门免配置直接看；TMDB 趋势需要填你自己的 TMDB API 密钥。")
                 .font(.footnote).foregroundStyle(.secondary)
