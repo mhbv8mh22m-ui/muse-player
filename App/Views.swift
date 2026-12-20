@@ -132,9 +132,25 @@ struct PosterCard: View {
                 }
                 .aspectRatio(2 / 3, contentMode: .fill)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12)))
-            .shadow(color: .black.opacity(0.55), radius: 10, y: 6)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Theme.amber.opacity(0.7),
+                                     .white.opacity(0.15),
+                                     Theme.amberDeep.opacity(0.5)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1.2))
+            .overlay(alignment: .top) {
+                // Glass sheen across the top of the poster
+                LinearGradient(colors: [.white.opacity(0.28), .clear],
+                               startPoint: .top, endPoint: .center)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Theme.amber.opacity(0.35), radius: 16, y: 8)
+            .shadow(color: .black.opacity(0.6), radius: 10, y: 6)
             .overlay(alignment: .bottomLeading) {
                 if let remarks = item.remarks, !remarks.isEmpty {
                     Text(remarks)
