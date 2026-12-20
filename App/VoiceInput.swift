@@ -1,6 +1,7 @@
 import AVFoundation
-import Speech
 import SwiftUI
+#if !os(tvOS)
+import Speech
 
 /// Push-to-talk voice input for the AI assistant (zh-CN).
 @MainActor
@@ -68,3 +69,13 @@ final class VoiceInput: ObservableObject {
         #endif
     }
 }
+
+#else
+/// tvOS has no Speech framework; voice input is iPhone/Mac only.
+@MainActor
+final class VoiceInput: ObservableObject {
+    @Published var transcript = ""
+    @Published var listening = false
+    func toggle(onFinish: @escaping (String) -> Void) {}
+}
+#endif
