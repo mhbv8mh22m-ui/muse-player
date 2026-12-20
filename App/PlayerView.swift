@@ -15,6 +15,7 @@ struct PlayerView: View {
     @State private var player: AVPlayer?
     @AppStorage("playbackRate") private var rate: Double = 1.0
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
+    @AppStorage("playbackKernel") private var kernel = "auto"
     @State private var timeObserver: Any?
     @State private var cues: [SubtitleCue] = []
     @State private var currentCue = ""
@@ -25,9 +26,23 @@ struct PlayerView: View {
     @State private var danmakuURL = ""
     @State private var showDanmakuPrompt = false
 
+    private var useVLC: Bool {
+        if kernel == "vlc" { return true }
+        if kernel == "av" { return false }
+        return PlaybackKernel.needsVLC(urlString: urlString)
+    }
+
     var body: some View {
         Group {
-            if let player {
+            if useVLC {
+                #if os(iOS) || os(tvOS)
+                VLCPlayerView(urlString: urlString, headers: headers,
+                              rate: rate, onEnded: onEnded)
+                #else
+                EmptyHint(title: "此格式需要 VLC 内核",
+                          message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
+                #endif
+            } else if let player {
                 Group {
                     #if os(iOS) || os(tvOS)
                     PiPPlayerView(player: player)
@@ -142,7 +157,7 @@ struct PlayerView: View {
     }
 
     private func start() {
-        guard player == nil, let url = URL(string: urlString) else { return }
+        guard !useVLC, player == nil, let url = URL(string: urlString) else { return }
         let asset = headers.isEmpty
             ? AVURLAsset(url: url)
             : AVURLAsset(url: url, options: [
