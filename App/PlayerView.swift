@@ -41,185 +41,209 @@ struct PlayerView: View {
     }
 
     var body: some View {
-        Group {
-            if useVLC {
-                #if os(iOS) || os(tvOS)
-                VLCPlayerView(urlString: urlString, headers: headers,
-                              rate: rate, onEnded: onEnded)
-                #else
-                EmptyHint(title: "此格式需要 VLC 内核",
-                          message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
-                #endif
-            } else if let player {
-                Group {
-                    #if os(iOS) || os(tvOS)
-                    PiPPlayerView(player: player)
-                    #else
-                    VideoPlayer(player: player)
-                    #endif
-                }
-                .overlay {
-                    if !danmaku.isEmpty {
-                        DanmakuOverlay(items: danmaku, now: nowSeconds)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if companion {
-                        HStack(alignment: .bottom, spacing: 8) {
-                            if !companionLine.isEmpty {
-                                Text(companionLine)
-                                    .font(.caption)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(.ultraThinMaterial,
-                                                in: RoundedRectangle(cornerRadius: 12))
-                                    .overlay(RoundedRectangle(cornerRadius: 12)
-                                        .strokeBorder(Theme.amber.opacity(0.4)))
-                                    .transition(.opacity)
-                            }
-                            Button {
-                                showCompanionChat = true
-                            } label: {
-                                AvatarVideoView(fixedMood: isPlaying
-                                                ? "avatar-playing" : "avatar")
-                                    .frame(width: 44, height: 44)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().strokeBorder(
-                                        Theme.amber.opacity(0.6), lineWidth: 1.5))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(12)
-                    }
-                }
-                .overlay(alignment: .leading) {
-                    #if os(iOS)
-                    Color.clear.frame(width: 70)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { seek(by: -10) }
-                    #endif
-                }
-                .overlay(alignment: .trailing) {
-                    #if os(iOS)
-                    Color.clear.frame(width: 70)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { seek(by: 10) }
-                    #endif
-                }
-                    .overlay(alignment: .bottom) {
-                        if !currentCue.isEmpty {
-                            Text(currentCue)
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(.black.opacity(0.65),
-                                            in: RoundedRectangle(cornerRadius: 8))
-                                .padding(.bottom, 48)
-                        }
-                    }
-                .overlay { seekHintView }
-                #if os(tvOS)
-                // Siri Remote: swipe/click left-right to seek ±10s,
-                // play/pause button toggles. AVPlayerViewController also
-                // handles the remote; these give visible feedback.
-                .focusable()
-                .onMoveCommand { direction in
-                    switch direction {
-                    case .left: seek(by: -10)
-                    case .right: seek(by: 10)
-                    default: break
-                    }
-                }
-                .onPlayPauseCommand {
-                    if (player?.rate ?? 0) > 0 {
-                        player?.pause()
-                    } else {
-                        player?.play()
-                        player?.rate = Float(rate)
-                    }
-                }
-                #endif
-            } else {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    VStack(spacing: 16) {
-                        ZStack {
-                            Circle()
-                                .fill(LinearGradient(
-                                    colors: [Color(red: 1.0, green: 0.72, blue: 0.25),
-                                             Color(red: 0.95, green: 0.45, blue: 0.10)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 72, height: 72)
-                                .shadow(color: Color(red: 1.0, green: 0.72, blue: 0.25).opacity(0.55),
-                                        radius: 20)
-                            Image(systemName: "play.fill")
-                                .font(.title.bold())
-                                .foregroundStyle(.black)
-                                .offset(x: 3)
-                        }
-                        ProgressView()
-                            .tint(Color(red: 1.0, green: 0.72, blue: 0.25))
-                        Text("正在加载…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+        content
+            .navigationTitle(title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { playerToolbar }
+            .alert("加载弹幕", isPresented: $showDanmakuPrompt) {
+                TextField("弹幕地址（XML / JSON）", text: $danmakuURL)
+                Button("加载") { Task { await loadDanmaku() } }
+                Button("取消", role: .cancel) {}
             }
+            .alert("加载字幕", isPresented: $showSubtitlePrompt) {
+                TextField("字幕地址（.srt / .vtt）", text: $subtitleURL)
+                Button("加载") { Task { await loadSubtitles() } }
+                Button("取消", role: .cancel) {}
+            }
+            .sheet(isPresented: $showCompanionChat) {
+                AIChatView()
+                    .environmentObject(store)
+            }
+            .onReceive(Timer.publish(every: 1, on: .main, in: .common)
+                .autoconnect()) { _ in
+                isPlaying = (player?.rate ?? 0) > 0
+            }
+            .onAppear(perform: start)
+            .onDisappear(perform: stop)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if useVLC {
+            vlcContent
+        } else if let player {
+            avContent(player)
+        } else {
+            loadingView
         }
-        .navigationTitle(title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private var vlcContent: some View {
+        #if os(iOS) || os(tvOS)
+        VLCPlayerView(urlString: urlString, headers: headers,
+                      rate: rate, onEnded: onEnded)
+        #else
+        EmptyHint(title: "此格式需要 VLC 内核",
+                  message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
         #endif
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { value in
-                        Button {
-                            rate = Double(value)
-                            player?.rate = Float(value)
-                        } label: {
-                            if rate == Double(value) {
-                                Label("\(value, specifier: "%g")×", systemImage: "checkmark")
-                            } else {
-                                Text("\(value, specifier: "%g")×")
-                            }
+    }
+
+    private func avContent(_ player: AVPlayer) -> some View {
+        Group {
+            #if os(iOS) || os(tvOS)
+            PiPPlayerView(player: player)
+            #else
+            VideoPlayer(player: player)
+            #endif
+        }
+        .overlay {
+            if !danmaku.isEmpty {
+                DanmakuOverlay(items: danmaku, now: nowSeconds)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) { companionOverlay }
+        .overlay(alignment: .leading) { edgeSeekOverlay(seconds: -10) }
+        .overlay(alignment: .trailing) { edgeSeekOverlay(seconds: 10) }
+        .overlay(alignment: .bottom) { subtitleOverlay }
+        .overlay { seekHintView }
+        #if os(tvOS)
+        // Siri Remote: swipe/click left-right to seek ±10s,
+        // play/pause button toggles. AVPlayerViewController also
+        // handles the remote; these give visible feedback.
+        .focusable()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: seek(by: -10)
+            case .right: seek(by: 10)
+            default: break
+            }
+        }
+        .onPlayPauseCommand {
+            if (player.rate) > 0 {
+                player.pause()
+            } else {
+                player.play()
+                player.rate = Float(rate)
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var companionOverlay: some View {
+        if companion {
+            HStack(alignment: .bottom, spacing: 8) {
+                if !companionLine.isEmpty {
+                    Text(companionLine)
+                        .font(.caption)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.ultraThinMaterial,
+                                    in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(Theme.amber.opacity(0.4)))
+                        .transition(.opacity)
+                }
+                Button {
+                    showCompanionChat = true
+                } label: {
+                    AvatarVideoView(fixedMood: isPlaying
+                                    ? "avatar-playing" : "avatar")
+                        .frame(width: 44, height: 44)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(
+                            Theme.amber.opacity(0.6), lineWidth: 1.5))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(12)
+        }
+    }
+
+    @ViewBuilder
+    private func edgeSeekOverlay(seconds: Double) -> some View {
+        #if os(iOS)
+        Color.clear.frame(width: 70)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { seek(by: seconds) }
+        #else
+        EmptyView()
+        #endif
+    }
+
+    @ViewBuilder
+    private var subtitleOverlay: some View {
+        if !currentCue.isEmpty {
+            Text(currentCue)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.black.opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 8))
+                .padding(.bottom, 48)
+        }
+    }
+
+    private var loadingView: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.72, blue: 0.25),
+                                     Color(red: 0.95, green: 0.45, blue: 0.10)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 72, height: 72)
+                        .shadow(color: Color(red: 1.0, green: 0.72, blue: 0.25).opacity(0.55),
+                                radius: 20)
+                    Image(systemName: "play.fill")
+                        .font(.title.bold())
+                        .foregroundStyle(.black)
+                        .offset(x: 3)
+                }
+                ProgressView()
+                    .tint(Color(red: 1.0, green: 0.72, blue: 0.25))
+                Text("正在加载…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var playerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { value in
+                    Button {
+                        rate = Double(value)
+                        player?.rate = Float(value)
+                    } label: {
+                        if rate == Double(value) {
+                            Label("\(value, specifier: "%g")×", systemImage: "checkmark")
+                        } else {
+                            Text("\(value, specifier: "%g")×")
                         }
                     }
-                } label: {
-                    Label("\(rate, specifier: "%g")×", systemImage: "gauge.with.dots.needle.33percent")
                 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { showSubtitlePrompt = true } label: {
-                    Image(systemName: "captions.bubble")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { showDanmakuPrompt = true } label: {
-                    Image(systemName: danmaku.isEmpty ? "text.bubble" : "text.bubble.fill")
-                }
+            } label: {
+                Label("\(rate, specifier: "%g")×", systemImage: "gauge.with.dots.needle.33percent")
             }
         }
-        .alert("加载弹幕", isPresented: $showDanmakuPrompt) {
-            TextField("弹幕地址（XML / JSON）", text: $danmakuURL)
-            Button("加载") { Task { await loadDanmaku() } }
-            Button("取消", role: .cancel) {}
+        ToolbarItem(placement: .primaryAction) {
+            Button { showSubtitlePrompt = true } label: {
+                Image(systemName: "captions.bubble")
+            }
         }
-        .alert("加载字幕", isPresented: $showSubtitlePrompt) {
-            TextField("字幕地址（.srt / .vtt）", text: $subtitleURL)
-            Button("加载") { Task { await loadSubtitles() } }
-            Button("取消", role: .cancel) {}
+        ToolbarItem(placement: .primaryAction) {
+            Button { showDanmakuPrompt = true } label: {
+                Image(systemName: danmaku.isEmpty ? "text.bubble" : "text.bubble.fill")
+            }
         }
-        .sheet(isPresented: $showCompanionChat) {
-            AIChatView()
-                .environmentObject(store)
-        }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common)
-            .autoconnect()) { _ in
-            isPlaying = (player?.rate ?? 0) > 0
-        }
-        .onAppear(perform: start)
-        .onDisappear(perform: stop)
     }
 
     @ViewBuilder
