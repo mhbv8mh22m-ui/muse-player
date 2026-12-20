@@ -211,6 +211,7 @@ struct VodItem: Codable, Identifiable, Hashable {
     var content: String?
     var playFrom: String?
     var playURL: String?
+    var score: String?
 
     var id: String { siteKey + "-" + vodId }
 
