@@ -17,6 +17,9 @@ tv=b64mod.b64decode(open('assets/tv-icon.jpg.b64').read())
 import glob
 for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/*.imagestack/*.imagestacklayer/Content.imageset'):
     open(layer+'/tv-icon.jpg','wb').write(tv)
+import subprocess as sp
+for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/App Icon - Small.imagestack/*.imagestacklayer/Content.imageset/tv-icon.jpg'):
+    sp.run(['sips','-z','240','400',layer,'--out',layer],check=True,capture_output=True)
 print('logo restored')
 PYEOF
 brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
