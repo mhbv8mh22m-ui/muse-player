@@ -146,6 +146,9 @@ final class Store: ObservableObject {
         history.removeAll { $0.episodeURL == episode.urlString }
         history.insert(entry, at: 0)
         if history.count > 100 { history = Array(history.prefix(100)) }
+        let shared = UserDefaults(suiteName: "group.com.liujie.muse")
+        shared?.set(item.title, forKey: "widgetTitle")
+        shared?.set(episode.title, forKey: "widgetEpisode")
     }
 
     func savedPosition(forEpisodeURL url: String) -> Double {
