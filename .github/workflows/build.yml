@@ -1,0 +1,42 @@
+name: Build check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore app icon (stored as base64)
+        run: |
+          python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
+          python3 - <<'PYEOF'
+          import json, subprocess, os
+          d='App/Assets.xcassets/AppIcon.appiconset'
+          data=json.load(open(os.path.join(d,'Contents.json')))
+          for img in data['images']:
+              size=float(img['size'].split('x')[0]); scale=int(img['scale'][0]); px=int(round(size*scale))
+              out=os.path.join(d,img['filename'])
+              subprocess.run(['sips','-z',str(px),str(px),'/tmp/icon-512.jpg','--out',out],check=True,capture_output=True)
+          print('icons restored')
+          PYEOF
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build iOS (unsigned)
+        run: |
+          xcodebuild -project Muse.xcodeproj -scheme Muse-iOS \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Build tvOS (unsigned)
+        run: |
+          xcodebuild -project Muse.xcodeproj -scheme Muse-tvOS \
+            -destination 'generic/platform=tvOS' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Build macOS (unsigned)
+        run: |
+          xcodebuild -project Muse.xcodeproj -scheme Muse-macOS \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO build
