@@ -1296,8 +1296,12 @@ struct SettingsView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(Theme.amber)
                 }
+                #if os(tvOS)
+                Stepper("玻璃强度", value: $glassIntensity, in: 0...1, step: 0.1)
+                #else
                 Slider(value: $glassIntensity, in: 0...1)
                     .tint(Theme.amber)
+                #endif
                 Text("左：更透更薄 · 右：更厚更实，拖动实时预览卡片质感")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -1314,17 +1318,35 @@ struct SettingsView: View {
             }
             Text("自动：普通格式用系统内核（省电、画中画），MKV 等冷门格式自动切 VLC。")
                 .font(.footnote).foregroundStyle(.secondary)
-            HStack {
-                Text("自动跳过片头")
-                Spacer()
-                Picker("", selection: $skipIntro) {
-                    Text("关").tag(0.0)
-                    Text("30 秒").tag(30.0)
-                    Text("60 秒").tag(60.0)
-                    Text("90 秒").tag(90.0)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("跳过片头")
+                    Spacer()
+                    Text(skipIntro > 0 ? "前 \(Int(skipIntro)) 秒" : "关")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.amber)
                 }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
+                #if os(tvOS)
+                Stepper("片头位置", value: $skipIntro, in: 0...180, step: 5)
+                #else
+                Slider(value: $skipIntro, in: 0...180, step: 5)
+                    .tint(Theme.amber)
+                #endif
+                HStack {
+                    Text("跳过片尾")
+                    Spacer()
+                    Text(skipOutro > 0 ? "提前 \(Int(skipOutro)) 秒连播" : "关")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.amber)
+                }
+                #if os(tvOS)
+                Stepper("片尾位置", value: $skipOutro, in: 0...180, step: 5)
+                #else
+                Slider(value: $skipOutro, in: 0...180, step: 5)
+                    .tint(Theme.amber)
+                #endif
+                Text("片头：每集开头自动跳到设定位置。片尾：播到距结尾设定秒数时自动连播下一集。0 为关闭。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
