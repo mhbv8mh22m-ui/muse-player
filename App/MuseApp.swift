@@ -64,7 +64,7 @@ struct MuseApp: App {
             }
           }
           .task {
-              try? await Task.sleep(for: .seconds(3.2))
+              try? await Task.sleep(for: .seconds(4.5))
               withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
           }
         }
