@@ -80,3 +80,21 @@ extension MuseTests {
         XCTAssertTrue(response.list[0].playURL?.contains("2.m3u8") == true)
     }
 }
+
+extension MuseTests {
+    func testSubtitleAndEPG() {
+        let srt = "1\n00:00:01,000 --> 00:00:03,500\n你好世界\n\n2\n00:00:04.000 --> 00:00:06.000\n第二句"
+        let cues = SubtitleParser.parse(srt)
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertEqual(cues[0].text, "你好世界")
+        XCTAssertEqual(cues[0].end, 3.5, accuracy: 0.01)
+
+        let xml = """
+        <tv><programme channel="cctv1" start="20261221080000 +0800" stop="20261221090000 +0800">
+        <title>新闻</title></programme></tv>
+        """
+        let programs = EPGParser.parse(Data(xml.utf8))
+        XCTAssertEqual(programs.count, 1)
+        XCTAssertEqual(programs[0].title, "新闻")
+    }
+}
