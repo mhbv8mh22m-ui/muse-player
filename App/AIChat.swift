@@ -14,6 +14,7 @@ struct AIChatView: View {
     ]
     @State private var input = ""
     @State private var sending = false
+    @State private var foundItems: [VodItem] = []
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,21 @@ struct AIChatView: View {
                                     if message.role != "user" { Spacer() }
                                 }
                                 .id(index)
+                            }
+                            if !foundItems.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 12) {
+                                        ForEach(foundItems.prefix(10)) { item in
+                                            NavigationLink {
+                                                DetailView(item: item)
+                                            } label: {
+                                                PosterCard(item: item)
+                                                    .frame(width: 110)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
                             }
                             if sending {
                                 HStack {
@@ -92,6 +108,34 @@ struct AIChatView: View {
         input = ""
         messages.append(("user", text))
 
+        // Local skills first: search the user's own sources, no API key needed.
+        if let keyword = searchKeyword(in: text) {
+            sending = true
+            foundItems = []
+            await withTaskGroup(of: [VodItem].self) { group in
+                for site in store.supportedSites where site.searchable != 0 {
+                    group.addTask {
+                        (try? await APIClient.search(site: site, keyword: keyword)) ?? []
+                    }
+                }
+                for await batch in group { foundItems += batch }
+            }
+            sending = false
+            messages.append(("assistant", foundItems.isEmpty
+                ? "在你的源里没搜到「\(keyword)」，换个名字试试？"
+                : "帮你搜到了 \(foundItems.count) 个结果，点海报就能看："))
+            return
+        }
+        if text.contains("推荐") || text.contains("看什么") {
+            let watched = store.history.prefix(3).map { $0.item.title }
+            let favs = store.favorites.prefix(3).map { $0.title }
+            messages.append(("assistant",
+                "你最近在看：\(watched.isEmpty ? "暂无" : watched.joined(separator: "、"))。"
+                + "收藏里有：\(favs.isEmpty ? "暂无" : favs.joined(separator: "、"))。"
+                + "想看新片可以去「发现」页看豆瓣热门，或者直接告诉我片名，我帮你在源里搜。"))
+            return
+        }
+
         guard !apiKey.isEmpty else {
             messages.append(("assistant",
                              "我还没连上大脑呢。去「设置 → AI 助手」填一下 API 密钥，我就能回答了。"))
@@ -105,7 +149,7 @@ struct AIChatView: View {
             .joined(separator: "、")
         let system = """
         你是 Muse 播放器内置的 AI 助手，名字叫 Muse，性格温暖活泼。\
-        帮用户推荐影视、解答剧情、找片。回答简洁，用中文。\
+        帮用户推荐影视、解答剧情、找片。你知道用户可以让你搜片（说「搜一下片名」）。回答简洁，用中文。\
         用户最近看过：\(history.isEmpty ? "暂无" : history)。
         """
 
@@ -140,5 +184,20 @@ struct AIChatView: View {
             messages.append(("assistant",
                              "连接失败了，检查一下密钥和网络再试。"))
         }
+    }
+}
+
+
+extension AIChatView {
+    /// "搜一下流浪地球" / "找找 xxx" / "我想看 xxx" -> keyword
+    func searchKeyword(in text: String) -> String? {
+        for prefix in ["搜一下", "搜索", "搜", "找一下", "找找", "我想看", "想看", "播放"] {
+            if text.hasPrefix(prefix) {
+                let rest = String(text.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespaces)
+                if !rest.isEmpty { return rest }
+            }
+        }
+        return nil
     }
 }
