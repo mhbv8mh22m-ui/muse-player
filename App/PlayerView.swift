@@ -31,6 +31,8 @@ struct PlayerView: View {
     @State private var companionLine = ""
     @State private var isPlaying = true
     @State private var showCompanionChat = false
+    /// Transient "快进 10 秒" hint (tvOS remote / iOS double-tap).
+    @State private var seekHint = ""
 
     private var useVLC: Bool {
         if kernel == "vlc" { return true }
@@ -115,6 +117,41 @@ struct PlayerView: View {
                                 .padding(.bottom, 48)
                         }
                     }
+                .overlay {
+                    if !seekHint.isEmpty {
+                        Label(seekHint,
+                              systemImage: seekHint.hasPrefix("快进")
+                                  ? "goforward.10" : "gobackward.10")
+                            .font(.title3.bold())
+                            .padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(
+                                Theme.amber.opacity(0.6)))
+                            .foregroundStyle(Theme.amber)
+                            .transition(.opacity)
+                    }
+                }
+                #if os(tvOS)
+                // Siri Remote: swipe/click left-right to seek ±10s,
+                // play/pause button toggles. AVPlayerViewController also
+                // handles the remote; these give visible feedback.
+                .focusable()
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .left: seek(by: -10)
+                    case .right: seek(by: 10)
+                    default: break
+                    }
+                }
+                .onPlayPauseCommand {
+                    if (player?.rate ?? 0) > 0 {
+                        player?.pause()
+                    } else {
+                        player?.play()
+                        player?.rate = Float(rate)
+                    }
+                }
+                #endif
             } else {
                 ZStack {
                     Color.black.ignoresSafeArea()
@@ -284,6 +321,13 @@ struct PlayerView: View {
         guard let player else { return }
         let target = max(0, player.currentTime().seconds + seconds)
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        withAnimation {
+            seekHint = seconds >= 0
+                ? "快进 \(Int(seconds)) 秒" : "快退 \(Int(-seconds)) 秒"
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+            withAnimation { seekHint = "" }
+        }
     }
 
     private func loadDanmaku() async {
