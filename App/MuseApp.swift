@@ -179,6 +179,10 @@ struct GlassTabBar: View {
 struct AvatarVideoView: View {
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
+    /// Muse's moods: idle （发呆）, working （工作）, playing （玩耍）, making.
+    private let moods = ["avatar", "avatar-working", "avatar-playing",
+                         "avatar", "avatar-making", "avatar-playing"]
+    @State private var moodIndex = 0
 
     var body: some View {
         Group {
@@ -189,17 +193,26 @@ struct AvatarVideoView: View {
                 Image("Avatar").resizable().scaledToFill()
             }
         }
-        .onAppear {
-            guard player == nil,
-                  let url = Bundle.main.url(forResource: "avatar",
-                                            withExtension: "mp4") else { return }
-            let item = AVPlayerItem(url: url)
-            let queue = AVQueuePlayer()
-            queue.isMuted = true
-            looper = AVPlayerLooper(player: queue, templateItem: item)
-            player = queue
-            queue.play()
+        .onAppear { playMood() }
+        .task {
+            // Switch mood every ~20 seconds, like the chat avatar.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                moodIndex = (moodIndex + 1) % moods.count
+                playMood()
+            }
         }
         .onDisappear { player?.pause() }
+    }
+
+    private func playMood() {
+        guard let url = Bundle.main.url(forResource: moods[moodIndex],
+                                        withExtension: "mp4") else { return }
+        let item = AVPlayerItem(url: url)
+        let queue = AVQueuePlayer()
+        queue.isMuted = true
+        looper = AVPlayerLooper(player: queue, templateItem: item)
+        player = queue
+        queue.play()
     }
 }
