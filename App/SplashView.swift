@@ -29,7 +29,7 @@ private struct SplashVideo: UIViewRepresentable {
         let view = UIView()
         view.backgroundColor = .black
         let player = AVPlayer(url: url)
-        player.isMuted = true
+        player.isMuted = false
         let layer = AVPlayerLayer(player: player)
         layer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(layer)
