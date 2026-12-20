@@ -28,6 +28,8 @@ struct MuseApp: App {
                     .tabItem { Label("网盘", systemImage: "externaldrive") }
                 SettingsView()
                     .tabItem { Label("设置", systemImage: "gearshape") }
+                AIChatView()
+                    .tabItem { Label("Muse", systemImage: "sparkles") }
             }
             .environmentObject(store)
             .tint(Color(red: 1.0, green: 0.72, blue: 0.25))
