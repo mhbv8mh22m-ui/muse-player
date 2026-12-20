@@ -28,6 +28,8 @@ struct MuseApp: App {
                     .tabItem { Label("设置", systemImage: "gearshape") }
             }
             .environmentObject(store)
+            .tint(Color(red: 1.0, green: 0.72, blue: 0.25))
+            .preferredColorScheme(.dark)
         }
     }
 }
