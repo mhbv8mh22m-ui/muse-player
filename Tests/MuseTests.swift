@@ -62,3 +62,21 @@ extension MuseTests {
         XCTAssertTrue(items[1].isVideo)
     }
 }
+
+extension MuseTests {
+    func testXMLCMSParse() {
+        let xml = """
+        <?xml version="1.0"?><rss><class><ty id="1">电影</ty><ty id="2">剧集</ty></class>
+        <list><video><id>42</id><name>测试片</name><type>动作</type><pic>https://example.com/p.jpg</pic>
+        <year>2024</year><area>大陆</area><state>HD</state><des>简介</des>
+        <dl><dd flag="线路1">第1集$https://example.com/1.m3u8#第2集$https://example.com/2.m3u8</dd></dl>
+        </video></list></rss>
+        """
+        let response = XMLCMSParser.parse(Data(xml.utf8))
+        XCTAssertEqual(response.categories.count, 2)
+        XCTAssertEqual(response.list.count, 1)
+        XCTAssertEqual(response.list[0].title, "测试片")
+        XCTAssertEqual(response.list[0].playFrom, "线路1")
+        XCTAssertTrue(response.list[0].playURL?.contains("2.m3u8") == true)
+    }
+}
