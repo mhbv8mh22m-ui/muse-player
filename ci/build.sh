@@ -10,6 +10,10 @@ for img in data['images']:
     out=os.path.join(d,img['filename'])
     subprocess.run(['sips','-z',str(px),str(px),'/tmp/icon-512.jpg','--out',out],check=True,capture_output=True)
 print('icons restored')
+import base64 as b64mod
+logo=b64mod.b64decode(open('assets/logo.jpg.b64').read())
+open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(logo)
+print('logo restored')
 PYEOF
 brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
 xcodegen generate
