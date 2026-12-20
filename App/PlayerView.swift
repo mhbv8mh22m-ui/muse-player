@@ -25,6 +25,8 @@ struct PlayerView: View {
     @State private var nowSeconds: Double = 0
     @State private var danmakuURL = ""
     @State private var showDanmakuPrompt = false
+    @AppStorage("companionMode") private var companion = true
+    @State private var companionLine = ""
 
     private var useVLC: Bool {
         if kernel == "vlc" { return true }
@@ -53,6 +55,28 @@ struct PlayerView: View {
                 .overlay {
                     if !danmaku.isEmpty {
                         DanmakuOverlay(items: danmaku, now: nowSeconds)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if companion {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            if !companionLine.isEmpty {
+                                Text(companionLine)
+                                    .font(.caption)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(.ultraThinMaterial,
+                                                in: RoundedRectangle(cornerRadius: 12))
+                                    .overlay(RoundedRectangle(cornerRadius: 12)
+                                        .strokeBorder(Theme.amber.opacity(0.4)))
+                                    .transition(.opacity)
+                            }
+                            AvatarVideoView()
+                                .frame(width: 44, height: 44)
+                                .clipShape(Circle())
+                                .overlay(Circle().strokeBorder(
+                                    Theme.amber.opacity(0.6), lineWidth: 1.5))
+                        }
+                        .padding(12)
                     }
                 }
                 .overlay(alignment: .leading) {
@@ -189,6 +213,12 @@ struct PlayerView: View {
         ) { time in
             Task { @MainActor in
                 nowSeconds = time.seconds
+                if companion {
+                    let lines = ["", "这段不错", "", "我陪你一起看",
+                                 "", "前方高能预警", "", "看得我都入迷了"]
+                    let slot = Int(time.seconds / 45) % lines.count
+                    withAnimation { companionLine = lines[slot] }
+                }
                 if !cues.isEmpty {
                     currentCue = cues.first {
                         $0.start <= time.seconds && time.seconds <= $0.end
