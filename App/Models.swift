@@ -222,6 +222,7 @@ struct LiveChannel: Codable, Identifiable, Hashable {
     var group: String
     var urlString: String
     var logo: String?
+    var tvgId: String?
 
     var id: String { group + "|" + name + "|" + urlString }
 }
