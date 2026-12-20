@@ -1002,7 +1002,7 @@ struct SettingsView: View {
 struct ResolvePlayView: View {
     @EnvironmentObject private var store: Store
     let item: VodItem
-    let episode: Episode
+    @State var episode: Episode
 
     @State private var resolved: APIClient.PlayResult?
     @State private var error: String?
@@ -1020,8 +1020,10 @@ struct ResolvePlayView: View {
                         title: episode.title,
                         urlString: resolved.url
                     ),
-                    headers: resolved.headers
+                    headers: resolved.headers,
+                    onEnded: { playNext() }
                 )
+                .id(episode.urlString)
               }
             } else if let error {
                 EmptyHint(title: "播放地址解析失败", message: error)
@@ -1029,7 +1031,9 @@ struct ResolvePlayView: View {
                 ProgressView("正在解析播放地址…")
             }
         }
-        .task {
+        .task(id: episode.urlString) {
+            resolved = nil
+            error = nil
             do {
                 var result = try await APIClient.resolvePlay(
                     site: store.site(forKey: item.siteKey),
@@ -1048,4 +1052,14 @@ struct ResolvePlayView: View {
             }
         }
     }
+    /// Auto-play the next episode in the same source group.
+    private func playNext() {
+        guard let group = item.episodeGroups.first(where: {
+            $0.source == episode.sourceName
+        }), let index = group.episodes.firstIndex(where: {
+            $0.urlString == episode.urlString
+        }), index + 1 < group.episodes.count else { return }
+        episode = group.episodes[index + 1]
+    }
+
 }
