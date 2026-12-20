@@ -118,20 +118,41 @@ struct GlassTabBar: View {
                         .foregroundStyle(selection == tab ? Theme.amber : .secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
+                        .background {
+                            if selection == tab {
+                                Capsule()
+                                    .fill(Theme.amber.opacity(0.16))
+                                    .overlay(Capsule().strokeBorder(
+                                        Theme.amber.opacity(0.45), lineWidth: 0.8))
+                                    .padding(.horizontal, 6)
+                            }
+                        }
+                        .shadow(color: selection == tab
+                                ? Theme.amber.opacity(0.5) : .clear, radius: 8)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Theme.amber.opacity(0.35))
-                .frame(height: 0.8)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background {
+            RoundedRectangle(cornerRadius: 28)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 28)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Theme.amber.opacity(0.6),
+                                     .white.opacity(0.12),
+                                     Theme.amberDeep.opacity(0.4)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1))
+                .shadow(color: Theme.amber.opacity(0.25), radius: 18, y: 6)
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
         }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
         .onAppear {
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                 breathe = true
