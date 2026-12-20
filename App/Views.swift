@@ -120,6 +120,8 @@ private var posterColumns: [GridItem] {
 struct PosterCard: View {
     let item: VodItem
     @State private var pressed = false
+    /// tvOS remote focus (reflects the enclosing NavigationLink/Button).
+    @Environment(\.isFocused) private var focused
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -142,7 +144,7 @@ struct PosterCard: View {
                                      .white.opacity(0.15),
                                      Theme.amberDeep.opacity(0.5)],
                             startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: 1.2))
+                        lineWidth: focused ? 3.5 : 1.2))
             .overlay(alignment: .top) {
                 // Glass sheen across the top of the poster
                 LinearGradient(colors: [.white.opacity(0.28), .clear],
@@ -169,6 +171,13 @@ struct PosterCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .allowsHitTesting(false)
             }
+            #if os(tvOS)
+            .scaleEffect(focused ? 1.09 : 1)
+            .shadow(color: focused ? Theme.amber.opacity(0.8) : .clear,
+                    radius: focused ? 26 : 0, y: 10)
+            .animation(.spring(response: 0.28, dampingFraction: 0.8),
+                       value: focused)
+            #endif
             .scaleEffect(pressed ? 0.96 : 1)
             .rotation3DEffect(.degrees(pressed ? -4 : 0),
                               axis: (x: 1, y: 0, z: 0), perspective: 0.5)
@@ -187,6 +196,7 @@ struct PosterCard: View {
 
             Text(item.title)
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(focused ? Theme.amber : .primary)
                 .lineLimit(1)
             Text(item.metaLine.isEmpty ? item.siteName : item.metaLine)
                 .font(.caption)
@@ -538,6 +548,45 @@ struct CatalogView: View {
     }
 }
 
+/// Episode cell with a clear tvOS remote-focus state: amber fill,
+/// dark text and a slight zoom so focus is obvious from the sofa.
+struct EpisodeChip: View {
+    let title: String
+    let watched: Bool
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        Text(title)
+            .lineLimit(1)
+            .fontWeight(focused ? .bold : .regular)
+            .foregroundStyle(focused ? .black
+                             : watched ? Theme.amber : .primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background {
+                if focused {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Theme.amberGradient)
+                } else {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(.ultraThinMaterial)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(focused ? Theme.amber
+                              : watched ? Theme.amber.opacity(0.6)
+                              : .white.opacity(0.10),
+                              lineWidth: focused ? 2 : 1))
+            #if os(tvOS)
+            .scaleEffect(focused ? 1.07 : 1)
+            .shadow(color: focused ? Theme.amber.opacity(0.65) : .clear,
+                    radius: focused ? 14 : 0, y: 5)
+            .animation(.spring(response: 0.25, dampingFraction: 0.8),
+                       value: focused)
+            #endif
+    }
+}
+
 // MARK: - Detail & episodes
 
 struct DetailView: View {
@@ -646,29 +695,24 @@ struct DetailView: View {
                                 .buttonStyle(.plain)
                             }
                             LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 88), spacing: 10)],
+                                columns: [GridItem(.adaptive(
+                                        minimum: {
+                                            #if os(tvOS)
+                                            return 150
+                                            #else
+                                            return 88
+                                            #endif
+                                        }()), spacing: 10)],
                                 spacing: 10
                             ) {
                                 ForEach(reversed ? group.episodes.reversed() : group.episodes) { episode in
                                     NavigationLink {
                                         ResolvePlayView(item: item, episode: episode)
                                     } label: {
-                                        Text(episode.title)
-                                            .lineLimit(1)
-                                            .foregroundStyle(
-                                                store.savedPosition(forEpisodeURL: episode.urlString) > 5
-                                                    ? Theme.amber : .primary)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 8)
-                                            .background(
-                                                .ultraThinMaterial,
-                                                in: RoundedRectangle(cornerRadius: 10)
-                                            )
-                                            .overlay(RoundedRectangle(cornerRadius: 10)
-                                                .strokeBorder(
-                                                    store.savedPosition(forEpisodeURL: episode.urlString) > 5
-                                                        ? Theme.amber.opacity(0.6)
-                                                        : .white.opacity(0.10)))
+                                        EpisodeChip(
+                                            title: episode.title,
+                                            watched: store.savedPosition(
+                                                forEpisodeURL: episode.urlString) > 5)
                                     }
                                     .buttonStyle(.plain)
                                 }
