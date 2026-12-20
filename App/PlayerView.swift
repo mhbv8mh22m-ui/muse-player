@@ -20,11 +20,40 @@ struct PlayerView: View {
     @State private var currentCue = ""
     @State private var subtitleURL = ""
     @State private var showSubtitlePrompt = false
+    @State private var danmaku: [DanmakuItem] = []
+    @State private var nowSeconds: Double = 0
+    @State private var danmakuURL = ""
+    @State private var showDanmakuPrompt = false
 
     var body: some View {
         Group {
             if let player {
-                VideoPlayer(player: player)
+                Group {
+                    #if os(iOS) || os(tvOS)
+                    PiPPlayerView(player: player)
+                    #else
+                    VideoPlayer(player: player)
+                    #endif
+                }
+                .overlay {
+                    if !danmaku.isEmpty {
+                        DanmakuOverlay(items: danmaku, now: nowSeconds)
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    #if os(iOS)
+                    Color.clear.frame(width: 70)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { seek(by: -10) }
+                    #endif
+                }
+                .overlay(alignment: .trailing) {
+                    #if os(iOS)
+                    Color.clear.frame(width: 70)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { seek(by: 10) }
+                    #endif
+                }
                     .overlay(alignment: .bottom) {
                         if !currentCue.isEmpty {
                             Text(currentCue)
@@ -92,6 +121,16 @@ struct PlayerView: View {
                     Image(systemName: "captions.bubble")
                 }
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button { showDanmakuPrompt = true } label: {
+                    Image(systemName: danmaku.isEmpty ? "text.bubble" : "text.bubble.fill")
+                }
+            }
+        }
+        .alert("加载弹幕", isPresented: $showDanmakuPrompt) {
+            TextField("弹幕地址（XML / JSON）", text: $danmakuURL)
+            Button("加载") { Task { await loadDanmaku() } }
+            Button("取消", role: .cancel) {}
         }
         .alert("加载字幕", isPresented: $showSubtitlePrompt) {
             TextField("字幕地址（.srt / .vtt）", text: $subtitleURL)
@@ -134,6 +173,7 @@ struct PlayerView: View {
             queue: .main
         ) { time in
             Task { @MainActor in
+                nowSeconds = time.seconds
                 if !cues.isEmpty {
                     currentCue = cues.first {
                         $0.start <= time.seconds && time.seconds <= $0.end
@@ -148,6 +188,20 @@ struct PlayerView: View {
                 )
             }
         }
+    }
+
+    private func seek(by seconds: Double) {
+        guard let player else { return }
+        let target = max(0, player.currentTime().seconds + seconds)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+    }
+
+    private func loadDanmaku() async {
+        let url = danmakuURL.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty,
+              let data = try? await APIClient.fetchData(url) else { return }
+        let xml = DanmakuParser.parseXML(data)
+        danmaku = xml.isEmpty ? DanmakuParser.parseJSON(data) : xml
     }
 
     private func loadSubtitles() async {
