@@ -799,7 +799,9 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            #if !os(tvOS)
             .scrollContentBackground(.hidden)
+            #endif
             .cinemaBackground()
             .navigationTitle("设置")
             .alert("提示", isPresented: Binding(
