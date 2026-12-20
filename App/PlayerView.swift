@@ -14,6 +14,7 @@ struct PlayerView: View {
     @EnvironmentObject private var store: Store
     @State private var player: AVPlayer?
     @AppStorage("playbackRate") private var rate: Double = 1.0
+    @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
     @State private var timeObserver: Any?
     @State private var cues: [SubtitleCue] = []
     @State private var currentCue = ""
@@ -117,6 +118,8 @@ struct PlayerView: View {
             let saved = store.savedPosition(forEpisodeURL: episode.urlString)
             if saved > 5 {
                 avPlayer.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+            } else if skipIntro > 0 {
+                avPlayer.seek(to: CMTime(seconds: skipIntro, preferredTimescale: 600))
             }
         }
         avPlayer.play()
