@@ -1,0 +1,745 @@
+import SwiftUI
+
+// MARK: - Shared bits
+
+private var posterColumns: [GridItem] {
+    #if os(tvOS)
+    [GridItem(.adaptive(minimum: 200), spacing: 32)]
+    #else
+    [GridItem(.adaptive(minimum: 110), spacing: 16)]
+    #endif
+}
+
+struct PosterCard: View {
+    let item: VodItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
+                image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+            } placeholder: {
+                ZStack {
+                    Color.secondary.opacity(0.15)
+                    Image(systemName: "film")
+                        .foregroundStyle(.secondary)
+                }
+                .aspectRatio(2 / 3, contentMode: .fill)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(alignment: .bottomLeading) {
+                if let remarks = item.remarks, !remarks.isEmpty {
+                    Text(remarks)
+                        .font(.caption2)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .foregroundStyle(.white)
+                        .padding(6)
+                }
+            }
+
+            Text(item.title)
+                .font(.subheadline)
+                .lineLimit(1)
+            Text(item.siteName)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
+struct EmptyHint: View {
+    let title: String
+    let message: String
+
+    var body: some View {
+        ContentUnavailableView(
+            title, systemImage: "play.rectangle.on.rectangle",
+            description: Text(message)
+        )
+    }
+}
+
+// MARK: - Watch Now
+
+struct NowView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if store.subscriptions.isEmpty && store.playlists.isEmpty {
+                        EmptyHint(
+                            title: "还没有订阅",
+                            message: "去「设置」导入你自己的 TVBox 订阅或直播列表，Muse 本身不提供任何内容。"
+                        )
+                    }
+
+                    if !store.history.isEmpty {
+                        sectionTitle("继续观看")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 16) {
+                                ForEach(store.history) { entry in
+                                    NavigationLink {
+                                        PlayerView(
+                                            title: "\(entry.item.title) · \(entry.episodeTitle)",
+                                            urlString: entry.episodeURL,
+                                            vodItem: entry.item,
+                                            episode: Episode(
+                                                sourceName: "",
+                                                title: entry.episodeTitle,
+                                                urlString: entry.episodeURL
+                                            )
+                                        )
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            PosterCard(item: entry.item)
+                                                .frame(width: 130)
+                                            Text(entry.episodeTitle)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal)
+                        }
+                    }
+
+                    if !store.favorites.isEmpty {
+                        sectionTitle("我的收藏")
+                        LazyVGrid(columns: posterColumns, spacing: 20) {
+                            ForEach(store.favorites) { item in
+                                NavigationLink {
+                                    DetailView(item: item)
+                                } label: {
+                                    PosterCard(item: item)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    if !store.allSites.isEmpty {
+                        sectionTitle("来源")
+                        VStack(spacing: 0) {
+                            ForEach(store.allSites) { site in
+                                NavigationLink {
+                                    CatalogView(site: site)
+                                } label: {
+                                    HStack {
+                                        Text(site.name)
+                                        Spacer()
+                                        Text(site.kind.label)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 10)
+                                    .padding(.horizontal)
+                                }
+                                .buttonStyle(.plain)
+                                Divider().padding(.leading)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical)
+            }
+            .navigationTitle("现在观看")
+        }
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.title3.bold())
+            .padding(.horizontal)
+    }
+}
+
+// MARK: - Catalog (one source)
+
+struct CatalogView: View {
+    let site: Site
+    @State private var categories: [VodCategory] = []
+    @State private var selectedCategory: String?
+    @State private var items: [VodItem] = []
+    @State private var page = 1
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !categories.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            categoryChip(name: "全部", id: nil)
+                            ForEach(categories) { category in
+                                categoryChip(name: category.name, id: category.id)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                }
+
+                if let error {
+                    EmptyHint(title: "加载失败", message: error)
+                } else if items.isEmpty && !loading {
+                    EmptyHint(title: "这里还没有内容", message: "换个分类试试。")
+                } else {
+                    LazyVGrid(columns: posterColumns, spacing: 20) {
+                        ForEach(items) { item in
+                            NavigationLink {
+                                DetailView(item: item)
+                            } label: {
+                                PosterCard(item: item)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    Button(loading ? "加载中…" : "加载更多") {
+                        Task { await load(page: page + 1) }
+                    }
+                    .disabled(loading)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                }
+            }
+            .padding(.vertical)
+        }
+        .navigationTitle(site.name)
+        .task {
+            guard site.isSupported else {
+                error = PluginError.unsupportedKind(site.kind, site.name)
+                    .localizedDescription
+                return
+            }
+            categories = (try? await APIClient.categories(site: site)) ?? []
+            await load(page: 1)
+        }
+    }
+
+    private func categoryChip(name: String, id: String?) -> some View {
+        Button(name) {
+            selectedCategory = id
+            Task { await load(page: 1) }
+        }
+        .buttonStyle(.bordered)
+        .tint(selectedCategory == id ? .accentColor : .secondary)
+    }
+
+    private func load(page newPage: Int) async {
+        loading = true
+        error = nil
+        do {
+            let fetched = try await APIClient.catalog(
+                site: site, categoryId: selectedCategory, page: newPage
+            )
+            if newPage == 1 {
+                items = fetched
+            } else {
+                let known = Set(items.map(\.id))
+                items += fetched.filter { !known.contains($0.id) }
+            }
+            page = newPage
+        } catch {
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+}
+
+// MARK: - Detail & episodes
+
+struct DetailView: View {
+    @EnvironmentObject private var store: Store
+    @State var item: VodItem
+    @State private var loadingDetail = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .top, spacing: 16) {
+                    AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
+                        image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                    } placeholder: {
+                        Color.secondary.opacity(0.15)
+                            .aspectRatio(2 / 3, contentMode: .fill)
+                    }
+                    .frame(width: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.title).font(.title2.bold())
+                        if !item.metaLine.isEmpty {
+                            Text(item.metaLine)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let director = item.director, !director.isEmpty {
+                            Text("导演：\(director)").font(.subheadline)
+                        }
+                        if let actor = item.actor, !actor.isEmpty {
+                            Text("主演：\(actor)")
+                                .font(.subheadline)
+                                .lineLimit(2)
+                        }
+                        Button {
+                            store.toggleFavorite(item)
+                        } label: {
+                            Label(
+                                store.isFavorite(item) ? "已收藏" : "收藏",
+                                systemImage: store.isFavorite(item) ? "heart.fill" : "heart"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Spacer()
+                }
+
+                if let content = item.content?.strippedHTML, !content.isEmpty {
+                    Text(content)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                }
+
+                if loadingDetail {
+                    ProgressView("正在获取剧集…")
+                } else if item.episodeGroups.isEmpty {
+                    EmptyHint(title: "没有可播放的剧集", message: "这个来源没有返回播放地址。")
+                } else {
+                    ForEach(item.episodeGroups, id: \.source) { group in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(group.source).font(.headline)
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: 88), spacing: 10)],
+                                spacing: 10
+                            ) {
+                                ForEach(group.episodes) { episode in
+                                    NavigationLink {
+                                        ResolvePlayView(item: item, episode: episode)
+                                    } label: {
+                                        Text(episode.title)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 8)
+                                            .background(
+                                                Color.secondary.opacity(0.12),
+                                                in: RoundedRectangle(cornerRadius: 8)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding()
+        }
+        .navigationTitle(item.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            // Search results sometimes lack play URLs; fetch the full detail.
+            guard item.episodeGroups.isEmpty,
+                  let site = store.site(forKey: item.siteKey) else { return }
+            loadingDetail = true
+            if let full = try? await APIClient.detail(site: site, vodId: item.vodId) {
+                item = full
+            }
+            loadingDetail = false
+        }
+    }
+}
+
+// MARK: - Global search
+
+struct SearchView: View {
+    @EnvironmentObject private var store: Store
+    @State private var keyword = ""
+    @State private var results: [VodItem] = []
+    @State private var searching = false
+    @State private var searched = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.supportedSites.isEmpty {
+                    EmptyHint(
+                        title: "还没有可搜索的来源",
+                        message: "先在「设置」导入 TVBox 订阅。支持 JSON 接口源和 JS 插件源。"
+                    )
+                } else if searching && results.isEmpty {
+                    ProgressView("正在所有来源中搜索…")
+                } else if searched && results.isEmpty {
+                    EmptyHint(title: "没有找到", message: "换个关键词试试。")
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: posterColumns, spacing: 20) {
+                            ForEach(results) { item in
+                                NavigationLink {
+                                    DetailView(item: item)
+                                } label: {
+                                    PosterCard(item: item)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding()
+                    }
+                }
+            }
+            .navigationTitle("搜索")
+            .searchable(text: $keyword, prompt: "片名")
+            .onSubmit(of: .search) {
+                Task { await search() }
+            }
+        }
+    }
+
+    private func search() async {
+        let query = keyword.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return }
+        searching = true
+        searched = true
+        results = []
+
+        // Query every supported source at once; results stream in as they arrive.
+        await withTaskGroup(of: [VodItem].self) { group in
+            for site in store.supportedSites where site.searchable != 0 {
+                group.addTask {
+                    (try? await APIClient.search(site: site, keyword: query)) ?? []
+                }
+            }
+            for await batch in group {
+                let known = Set(results.map(\.id))
+                results += batch.filter { !known.contains($0.id) }
+            }
+        }
+        searching = false
+    }
+}
+
+// MARK: - Live TV
+
+struct LiveView: View {
+    @EnvironmentObject private var store: Store
+    @State private var keyword = ""
+
+    private var grouped: [(group: String, channels: [LiveChannel])] {
+        let filtered = keyword.isEmpty
+            ? store.allChannels
+            : store.allChannels.filter {
+                $0.name.localizedCaseInsensitiveContains(keyword)
+            }
+        return Dictionary(grouping: filtered, by: \.group)
+            .map { (group: $0.key, channels: $0.value) }
+            .sorted { $0.group < $1.group }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.allChannels.isEmpty {
+                    EmptyHint(
+                        title: "还没有直播频道",
+                        message: "在「设置」导入 M3U / TXT 直播列表，或从已导入的订阅里拉取直播。"
+                    )
+                } else {
+                    List {
+                        ForEach(grouped, id: \.group) { section in
+                            Section(section.group) {
+                                ForEach(section.channels) { channel in
+                                    HStack {
+                                        NavigationLink {
+                                            PlayerView(
+                                                title: channel.name,
+                                                urlString: channel.urlString
+                                            )
+                                        } label: {
+                                            Label(channel.name, systemImage: "tv")
+                                        }
+                                        Spacer()
+                                        Button {
+                                            store.toggleFavoriteChannel(channel)
+                                        } label: {
+                                            Image(systemName: store.isFavoriteChannel(channel)
+                                                ? "heart.fill" : "heart")
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("直播")
+            .searchable(text: $keyword, prompt: "频道名")
+        }
+    }
+}
+
+// MARK: - Favorites
+
+struct FavoritesView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.favorites.isEmpty && store.favoriteChannels.isEmpty {
+                    EmptyHint(title: "还没有收藏", message: "在详情页或直播列表里点爱心就能收藏。")
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            if !store.favorites.isEmpty {
+                                LazyVGrid(columns: posterColumns, spacing: 20) {
+                                    ForEach(store.favorites) { item in
+                                        NavigationLink {
+                                            DetailView(item: item)
+                                        } label: {
+                                            PosterCard(item: item)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                            if !store.favoriteChannels.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("收藏的频道").font(.headline)
+                                    ForEach(store.favoriteChannels) { channel in
+                                        NavigationLink {
+                                            PlayerView(
+                                                title: channel.name,
+                                                urlString: channel.urlString
+                                            )
+                                        } label: {
+                                            Label(
+                                                "\(channel.name) · \(channel.group)",
+                                                systemImage: "tv"
+                                            )
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
+                        .padding(.vertical)
+                    }
+                }
+            }
+            .navigationTitle("收藏")
+        }
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var subscriptionURL = ""
+    @State private var playlistURL = ""
+    @State private var playlistName = ""
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("导入 TVBox 订阅") {
+                    TextField("订阅地址（JSON）", text: $subscriptionURL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                    Button("导入订阅") {
+                        run {
+                            try await store.importSubscription(urlString: subscriptionURL)
+                            subscriptionURL = ""
+                            let jsCount = store.allSites.filter(\.isJSPlugin).count
+                            let jsonCount = store.allSites.filter(\.isJSONCMS).count
+                            return "订阅导入成功，共 \(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
+                        }
+                    }
+                    .disabled(busy || subscriptionURL.isEmpty)
+
+                    if !store.subscriptions.isEmpty {
+                        Button("从订阅拉取直播列表") {
+                            run {
+                                let count = await store.importSubscriptionLives()
+                                return count > 0
+                                    ? "已导入 \(count) 个直播列表。"
+                                    : "订阅里没有可用的直播列表。"
+                            }
+                        }
+                        .disabled(busy)
+                    }
+                }
+
+                Section("导入直播列表（M3U / TXT）") {
+                    TextField("名称（可选）", text: $playlistName)
+                    TextField("列表地址", text: $playlistURL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                    Button("导入直播列表") {
+                        run {
+                            try await store.importPlaylist(
+                                urlString: playlistURL, name: playlistName
+                            )
+                            playlistURL = ""
+                            playlistName = ""
+                            return "直播列表导入成功，共 \(store.allChannels.count) 个频道。"
+                        }
+                    }
+                    .disabled(busy || playlistURL.isEmpty)
+                }
+
+                if !store.subscriptions.isEmpty {
+                    Section("已导入的订阅") {
+                        ForEach(store.subscriptions) { subscription in
+                            VStack(alignment: .leading) {
+                                Text(subscription.name)
+                                Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .onDelete { store.subscriptions.remove(atOffsets: $0) }
+                    }
+                }
+
+                if !store.playlists.isEmpty {
+                    Section("已导入的直播列表") {
+                        ForEach(store.playlists) { playlist in
+                            VStack(alignment: .leading) {
+                                Text(playlist.name)
+                                Text("\(playlist.channels.count) 个频道")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .onDelete { store.playlists.remove(atOffsets: $0) }
+                    }
+                }
+
+                Section("插件源") {
+                    Button("添加内置示例 JS 插件") {
+                        store.addSamplePlugin()
+                        message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"
+                    }
+                    Text("JS 插件源（type: 3 的 .js 蜘蛛与 drpy 规则源）会在本机 JavaScriptCore 里运行。JAR（Android DEX）与 Python 插件暂不支持，来源列表里会标注。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("试播") {
+                    NavigationLink {
+                        PlayerView(
+                            title: "Apple 示例流",
+                            urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
+                        )
+                    } label: {
+                        Label("播放 Apple 官方 HLS 示例", systemImage: "play.circle")
+                    }
+                }
+
+                Section {
+                    Text("Muse 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("设置")
+            .alert("提示", isPresented: Binding(
+                get: { message != nil },
+                set: { if !$0 { message = nil } }
+            )) {
+                Button("好") { message = nil }
+            } message: {
+                Text(message ?? "")
+            }
+        }
+    }
+
+    private func run(_ action: @escaping () async throws -> String) {
+        busy = true
+        Task {
+            do {
+                message = try await action()
+            } catch {
+                message = "失败：\(error.localizedDescription)"
+            }
+            busy = false
+        }
+    }
+}
+
+
+/// Resolves an episode through the spider's play() when needed, then
+/// hands the direct URL (and any required headers) to the player.
+struct ResolvePlayView: View {
+    @EnvironmentObject private var store: Store
+    let item: VodItem
+    let episode: Episode
+
+    @State private var resolved: APIClient.PlayResult?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let resolved {
+              VStack {
+                PlayerView(
+                    title: "\(item.title) · \(episode.title)",
+                    urlString: resolved.url,
+                    vodItem: item,
+                    episode: Episode(
+                        sourceName: episode.sourceName,
+                        title: episode.title,
+                        urlString: resolved.url
+                    ),
+                    headers: resolved.headers
+                )
+                if resolved.needsSniffing {
+                    Text("插件返回的是待解析的页面地址，Muse 暂未做网页嗅探，可能无法直接播放。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                }
+              }
+            } else if let error {
+                EmptyHint(title: "播放地址解析失败", message: error)
+            } else {
+                ProgressView("正在解析播放地址…")
+            }
+        }
+        .task {
+            do {
+                resolved = try await APIClient.resolvePlay(
+                    site: store.site(forKey: item.siteKey),
+                    flag: episode.sourceName,
+                    episodeURL: episode.urlString
+                )
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
