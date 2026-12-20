@@ -2,39 +2,6 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-enum AppTab: String, CaseIterable, Identifiable {
-    case now, sources, live, search, discover, favorites, drive, settings, assistant
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .now: return "现在播放"
-        case .sources: return "点播源"
-        case .live: return "直播"
-        case .search: return "搜索"
-        case .discover: return "发现"
-        case .favorites: return "收藏"
-        case .drive: return "网盘"
-        case .settings: return "设置"
-        case .assistant: return "助手"
-        }
-    }
-    var icon: String {
-        switch self {
-        case .now: return "play.rectangle"
-        case .sources: return "antenna.radiowaves.left.and.right"
-        case .live: return "tv"
-        case .search: return "magnifyingglass"
-        case .discover: return "safari"
-        case .favorites: return "heart"
-        case .drive: return "externaldrive"
-        case .settings: return "gearshape"
-        case .assistant: return "sparkles"
-        }
-    }
-    /// Default bottom bar: 助手 / 发现 / 设置 / 点播源(现在播放含来源) / 现在播放
-    static let defaultTabs = "now,sources,assistant,discover,settings"
-}
-
 @main
 struct MuseApp: App {
     @StateObject private var store = Store()
@@ -73,7 +40,9 @@ struct MuseApp: App {
                         case .assistant: AIChatView()
                         }
                     }
+                    #if !os(macOS)
                     .toolbar(.hidden, for: .tabBar)
+                    #endif
                     .tag(tab)
                 }
             }
@@ -198,6 +167,9 @@ struct GlassTabBar: View {
 /// The living Muse: looping avatar video (the character itself moves,
 /// like in the chat interface), muted and cropped to a circle.
 struct AvatarVideoView: View {
+    /// When set ("avatar" idle / "avatar-playing" / "avatar-working"),
+    /// stay in this mood instead of rotating (companion mode linkage).
+    var fixedMood: String? = nil
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
     /// Muse's moods: idle （发呆）, working （工作）, playing （玩耍）, making.
@@ -215,9 +187,10 @@ struct AvatarVideoView: View {
             }
         }
         .onAppear { playMood() }
+        .onChange(of: fixedMood) { _, _ in playMood() }
         .task {
             // Switch mood every ~20 seconds, like the chat avatar.
-            while !Task.isCancelled {
+            while !Task.isCancelled && fixedMood == nil {
                 try? await Task.sleep(for: .seconds(20))
                 moodIndex = (moodIndex + 1) % moods.count
                 playMood()
@@ -227,7 +200,7 @@ struct AvatarVideoView: View {
     }
 
     private func playMood() {
-        guard let url = Bundle.main.url(forResource: moods[moodIndex],
+        guard let url = Bundle.main.url(forResource: fixedMood ?? moods[moodIndex],
                                         withExtension: "mp4") else { return }
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer()
