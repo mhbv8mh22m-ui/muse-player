@@ -225,7 +225,7 @@ struct AIChatView: View {
         let history = store.history.prefix(5).map { $0.item.title }
             .joined(separator: "、")
         let system = """
-        你是 Muse 播放器内置的 AI 助手，名字叫 Muse，性格温暖活泼。\
+        你的名字叫 Muse，是播放器内置助手，性格温暖活泼、懂电影。回答时结合用户看过和收藏的片子，给具体片名和理由，不要泛泛而谈。用户想看某片时提醒他说「搜一下片名」你就能帮他找源。\
         帮用户推荐影视、解答剧情、找片。你知道用户可以让你搜片（说「搜一下片名」）。回答简洁，用中文。\
         用户最近看过：\(history.isEmpty ? "暂无" : history)。用户让你记住的偏好：\(aiMemory.isEmpty ? "暂无" : aiMemory)。
         """
@@ -244,22 +244,36 @@ struct AIChatView: View {
             "model": model, "messages": payload
         ])
 
+        // Streaming reply, typewriter style.
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": model, "messages": payload, "stream": true
+        ])
+        messages.append(("assistant", ""))
+        let index = messages.count - 1
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
-            struct Response: Decodable {
+            let (bytes, _) = try await URLSession.shared.bytes(for: request)
+            struct Chunk: Decodable {
                 struct Choice: Decodable {
-                    struct Message: Decodable { var content: String }
-                    var message: Message
+                    struct Delta: Decodable { var content: String? }
+                    var delta: Delta
                 }
                 var choices: [Choice]
             }
-            let decoded = try JSONDecoder().decode(Response.self, from: data)
-            let reply = decoded.choices.first?.message.content
-                ?? "我没想好怎么回答，换个问法试试？"
-            messages.append(("assistant", reply))
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:"),
+                      let data = line.dropFirst(5).data(using: .utf8),
+                      let chunk = try? JSONDecoder().decode(Chunk.self, from: data),
+                      let piece = chunk.choices.first?.delta.content
+                else { continue }
+                messages[index].text += piece
+            }
+            if messages[index].text.isEmpty {
+                messages[index].text = "我没想好怎么回答，换个问法试试？"
+            }
         } catch {
-            messages.append(("assistant",
-                             "连接失败了，检查一下密钥和网络再试。"))
+            if messages[index].text.isEmpty {
+                messages[index].text = "连接失败了，检查一下密钥和网络再试。"
+            }
         }
     }
 }
