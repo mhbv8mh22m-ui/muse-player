@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import SwiftUI
 
 // MARK: - Shared bits
@@ -1341,7 +1343,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.amber)
                 }
                 #if os(tvOS)
-                Stepper("玻璃强度", value: $glassIntensity, in: 0...1, step: 0.1)
+                TVStepper(value: $glassIntensity, range: 0...1, step: 0.1)
                 #else
                 Slider(value: $glassIntensity, in: 0...1)
                     .tint(Theme.amber)
@@ -1371,7 +1373,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.amber)
                 }
                 #if os(tvOS)
-                Stepper("片头位置", value: $skipIntro, in: 0...180, step: 5)
+                TVStepper(value: $skipIntro, range: 0...180, step: 5)
                 #else
                 Slider(value: $skipIntro, in: 0...180, step: 5)
                     .tint(Theme.amber)
@@ -1384,7 +1386,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.amber)
                 }
                 #if os(tvOS)
-                Stepper("片尾位置", value: $skipOutro, in: 0...180, step: 5)
+                TVStepper(value: $skipOutro, range: 0...180, step: 5)
                 #else
                 Slider(value: $skipOutro, in: 0...180, step: 5)
                     .tint(Theme.amber)
@@ -1517,4 +1519,169 @@ struct ResolvePlayView: View {
         episode = group.episodes[index + 1]
     }
 
+}
+
+
+/// tvOS has neither Slider nor Stepper: − / + buttons the remote
+/// can focus, used for glass intensity and skip intro/outro.
+struct TVStepper: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+
+    var body: some View {
+        HStack(spacing: 24) {
+            Button {
+                value = max(range.lowerBound, value - step)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.title2)
+            }
+            .buttonStyle(.plain)
+            .disabled(value <= range.lowerBound)
+            ProgressView(value: value - range.lowerBound,
+                         total: range.upperBound - range.lowerBound)
+                .tint(Theme.amber)
+            Button {
+                value = min(range.upperBound, value + step)
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title2)
+            }
+            .buttonStyle(.plain)
+            .disabled(value >= range.upperBound)
+        }
+        .foregroundStyle(Theme.amber)
+    }
+}
+
+/// The living Muse: looping avatar video (the character itself moves,
+/// like in the chat interface), muted and cropped to a circle.
+struct AvatarVideoView: View {
+    /// When set ("avatar" idle / "avatar-playing" / "avatar-working"),
+    /// stay in this mood instead of rotating (companion mode linkage).
+    var fixedMood: String? = nil
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
+    /// Muse's moods: idle （发呆）, working （工作）, playing （玩耍）, making.
+    private let moods = ["avatar", "avatar-working", "avatar-playing",
+                         "avatar", "avatar-making", "avatar-playing"]
+    @State private var moodIndex = 0
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+                    .disabled(true)
+            } else {
+                Image("Avatar").resizable().scaledToFill()
+            }
+        }
+        .onAppear { playMood() }
+        .onChange(of: fixedMood) { _, _ in playMood() }
+        .task {
+            // Switch mood every ~20 seconds, like the chat avatar.
+            while !Task.isCancelled && fixedMood == nil {
+                try? await Task.sleep(for: .seconds(20))
+                moodIndex = (moodIndex + 1) % moods.count
+                playMood()
+            }
+        }
+        .onDisappear { player?.pause() }
+    }
+
+    private func playMood() {
+        guard let url = Bundle.main.url(forResource: fixedMood ?? moods[moodIndex],
+                                        withExtension: "mp4") else { return }
+        let item = AVPlayerItem(url: url)
+        let queue = AVQueuePlayer()
+        queue.isMuted = true
+        looper = AVPlayerLooper(player: queue, templateItem: item)
+        player = queue
+        queue.play()
+    }
+}
+
+
+/// One bottom-bar item with an obvious tvOS focus state (zoom + amber
+/// capsule), distinct from the merely-selected state.
+struct TabBarItem: View {
+    let tab: AppTab
+    let selected: Bool
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: tab.icon)
+                .font(.system(size: 23, weight: .semibold))
+            Text(tab.title)
+                .font(.footnote.weight(.semibold))
+        }
+        .foregroundStyle(focused || selected
+                         ? Theme.amber : Color.white.opacity(0.85))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background {
+            if focused {
+                Capsule()
+                    .fill(Theme.amber.opacity(0.30))
+                    .overlay(Capsule().strokeBorder(
+                        Theme.amber, lineWidth: 1.6))
+                    .padding(.horizontal, 4)
+            } else if selected {
+                Capsule()
+                    .fill(Theme.amber.opacity(0.16))
+                    .overlay(Capsule().strokeBorder(
+                        Theme.amber.opacity(0.45), lineWidth: 0.8))
+                    .padding(.horizontal, 6)
+            }
+        }
+        #if os(tvOS)
+        .scaleEffect(focused ? 1.14 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8),
+                   value: focused)
+        #endif
+        .shadow(color: focused || selected
+                ? Theme.amber.opacity(0.5) : .clear, radius: 8)
+    }
+}
+
+/// Center assistant button label with tvOS focus zoom + brighter ring.
+struct AssistantTabLabel: View {
+    let selected: Bool
+    let breathe: Bool
+    let spin: Bool
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ZStack {
+                Circle()
+                    .strokeBorder(
+                        AngularGradient(
+                            colors: [Theme.amber, .clear, Theme.amberDeep,
+                                     .clear, Theme.amber],
+                            center: .center),
+                        lineWidth: focused ? 4 : 2.5)
+                    .frame(width: 58, height: 58)
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+                AvatarVideoView()
+                    .frame(width: 50, height: 50)
+                    .clipShape(Circle())
+                    .shadow(color: Theme.amber.opacity(0.65),
+                            radius: breathe ? 14 : 7)
+            }
+            .offset(y: -14)
+            Text("助手")
+                .font(.caption2)
+                .foregroundStyle(focused || selected
+                                 ? Theme.amber : .secondary)
+                .offset(y: -12)
+        }
+        #if os(tvOS)
+        .scaleEffect(focused ? 1.16 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8),
+                   value: focused)
+        #endif
+    }
 }
