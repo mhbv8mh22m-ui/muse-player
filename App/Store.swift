@@ -153,10 +153,21 @@ final class Store: ObservableObject {
         guard !loading else { return }
         if let data = try? JSONEncoder().encode(value) {
             UserDefaults.standard.set(data, forKey: key)
+            // iCloud key-value sync for favorites/history across devices.
+            if key == "favorites" || key == "history" || key == "favoriteChannels" {
+                NSUbiquitousKeyValueStore.default.set(data, forKey: key)
+                NSUbiquitousKeyValueStore.default.synchronize()
+            }
         }
     }
 
     private func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        // Prefer iCloud copy when present (synced from another device).
+        if key == "favorites" || key == "history" || key == "favoriteChannels",
+           let cloud = NSUbiquitousKeyValueStore.default.data(forKey: key),
+           let value = try? JSONDecoder().decode(type, from: cloud) {
+            return value
+        }
         guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
