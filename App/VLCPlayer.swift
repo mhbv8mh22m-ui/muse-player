@@ -1,5 +1,5 @@
 import SwiftUI
-#if os(iOS) || os(tvOS)
+#if (os(iOS) || os(tvOS)) && canImport(VLCKit)
 import VLCKit
 import UIKit
 
@@ -51,6 +51,18 @@ struct VLCPlayerView: UIViewRepresentable {
                 onEnded?()
             }
         }
+    }
+}
+#elseif os(iOS) || os(tvOS)
+/// Stub until VLCKit SPM resolution is fixed; AVPlayer handles playback.
+struct VLCPlayerView: View {
+    let urlString: String
+    var headers: [String: String] = [:]
+    var rate: Double = 1.0
+    var onEnded: (() -> Void)?
+    var body: some View {
+        EmptyHint(title: "此格式暂不支持",
+                  message: "VLC 内核正在修复中，请换一个源或格式试试。")
     }
 }
 #endif
