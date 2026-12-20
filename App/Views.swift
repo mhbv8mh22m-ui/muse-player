@@ -1,6 +1,31 @@
 import SwiftUI
 
 // MARK: - Shared bits
+// MARK: - Cinema theme
+
+enum Theme {
+    static let amber = Color(red: 1.0, green: 0.72, blue: 0.25)
+    static let amberDeep = Color(red: 0.95, green: 0.45, blue: 0.10)
+    static var background: LinearGradient {
+        LinearGradient(
+            colors: [Color(red: 0.10, green: 0.08, blue: 0.06),
+                     Color(red: 0.04, green: 0.04, blue: 0.05),
+                     Color.black],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
+    }
+    static var amberGradient: LinearGradient {
+        LinearGradient(colors: [amber, amberDeep],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+extension View {
+    func cinemaBackground() -> some View {
+        background(Theme.background.ignoresSafeArea())
+    }
+}
+
 
 private var posterColumns: [GridItem] {
     #if os(tvOS)
@@ -25,20 +50,22 @@ struct PosterCard: View {
                 }
                 .aspectRatio(2 / 3, contentMode: .fill)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12)))
+            .shadow(color: .black.opacity(0.55), radius: 10, y: 6)
             .overlay(alignment: .bottomLeading) {
                 if let remarks = item.remarks, !remarks.isEmpty {
                     Text(remarks)
                         .font(.caption2)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.black.opacity(0.65), in: Capsule())
+                        .background(Theme.amberGradient, in: Capsule())
                         .foregroundStyle(.white)
                         .padding(6)
                 }
             }
 
             Text(item.title)
-                .font(.subheadline)
+                .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             Text(item.siteName)
                 .font(.caption)
@@ -69,6 +96,28 @@ struct NowView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle().fill(Theme.amberGradient)
+                                .frame(width: 54, height: 54)
+                                .shadow(color: Theme.amber.opacity(0.55), radius: 14)
+                            Image(systemName: "play.fill")
+                                .font(.title3.bold())
+                                .foregroundStyle(.black)
+                                .offset(x: 2)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("MUSE")
+                                .font(.system(size: 34, weight: .black, design: .rounded))
+                                .kerning(3)
+                            Text("你的私人影院")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.amber)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal)
+
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
                             title: "还没有订阅",
@@ -125,7 +174,7 @@ struct NowView: View {
 
                     if !store.allSites.isEmpty {
                         sectionTitle("来源")
-                        VStack(spacing: 0) {
+                        VStack(spacing: 10) {
                             ForEach(store.allSites) { site in
                                 NavigationLink {
                                     CatalogView(site: site)
@@ -140,25 +189,34 @@ struct NowView: View {
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
-                                    .padding(.vertical, 10)
-                                    .padding(.horizontal)
+                                    .padding(.vertical, 14)
+                                    .padding(.horizontal, 16)
+                                    .background(.white.opacity(0.06),
+                                                in: RoundedRectangle(cornerRadius: 16))
+                                    .overlay(RoundedRectangle(cornerRadius: 16)
+                                        .strokeBorder(.white.opacity(0.08)))
                                 }
                                 .buttonStyle(.plain)
-                                Divider().padding(.leading)
                             }
                         }
+                        .padding(.horizontal)
                     }
                 }
                 .padding(.vertical)
             }
+            .cinemaBackground()
             .navigationTitle("现在观看")
         }
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.title3.bold())
-            .padding(.horizontal)
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Theme.amberGradient)
+                .frame(width: 4, height: 20)
+            Text(text).font(.title3.bold())
+        }
+        .padding(.horizontal)
     }
 }
 
@@ -215,6 +273,7 @@ struct CatalogView: View {
             }
             .padding(.vertical)
         }
+        .cinemaBackground()
         .navigationTitle(site.name)
         .task {
             guard site.isSupported else {
@@ -232,8 +291,13 @@ struct CatalogView: View {
             selectedCategory = id
             Task { await load(page: 1) }
         }
-        .buttonStyle(.bordered)
-        .tint(selectedCategory == id ? .accentColor : .secondary)
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(selectedCategory == id ? AnyShapeStyle(Theme.amberGradient)
+                                           : AnyShapeStyle(.white.opacity(0.08)),
+                    in: Capsule())
+        .foregroundStyle(selectedCategory == id ? .black : .primary)
+        .buttonStyle(.plain)
     }
 
     private func load(page newPage: Int) async {
@@ -275,7 +339,8 @@ struct DetailView: View {
                             .aspectRatio(2 / 3, contentMode: .fill)
                     }
                     .frame(width: 120)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .shadow(color: .black.opacity(0.6), radius: 12, y: 8)
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(item.title).font(.title2.bold())
@@ -332,9 +397,11 @@ struct DetailView: View {
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(
-                                                Color.secondary.opacity(0.12),
-                                                in: RoundedRectangle(cornerRadius: 8)
+                                                .white.opacity(0.08),
+                                                in: RoundedRectangle(cornerRadius: 10)
                                             )
+                                            .overlay(RoundedRectangle(cornerRadius: 10)
+                                                .strokeBorder(.white.opacity(0.10)))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -345,6 +412,7 @@ struct DetailView: View {
             }
             .padding()
         }
+        .cinemaBackground()
         .navigationTitle(item.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -399,6 +467,7 @@ struct SearchView: View {
                     }
                 }
             }
+            .cinemaBackground()
             .navigationTitle("搜索")
             .searchable(text: $keyword, prompt: "片名")
             .onSubmit(of: .search) {
@@ -457,6 +526,7 @@ struct LiveView: View {
                     )
                 } else {
                     List {
+
                         ForEach(grouped, id: \.group) { section in
                             Section(section.group) {
                                 ForEach(section.channels) { channel in
@@ -484,6 +554,7 @@ struct LiveView: View {
                     }
                 }
             }
+            .cinemaBackground()
             .navigationTitle("直播")
             .searchable(text: $keyword, prompt: "频道名")
         }
@@ -540,6 +611,7 @@ struct FavoritesView: View {
                     }
                 }
             }
+            .cinemaBackground()
             .navigationTitle("收藏")
         }
     }
@@ -666,6 +738,8 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .cinemaBackground()
             .navigationTitle("设置")
             .alert("提示", isPresented: Binding(
                 get: { message != nil },
