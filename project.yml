@@ -75,3 +75,16 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         TARGETED_DEVICE_FAMILY: "3"
+
+  MuseTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - MuseApp.swift
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.tests
+        GENERATE_INFOPLIST_FILE: true
