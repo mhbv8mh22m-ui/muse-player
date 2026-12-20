@@ -27,6 +27,8 @@ struct PlayerView: View {
     @State private var showDanmakuPrompt = false
     @AppStorage("companionMode") private var companion = true
     @State private var companionLine = ""
+    @State private var isPlaying = true
+    @State private var showCompanionChat = false
 
     private var useVLC: Bool {
         if kernel == "vlc" { return true }
@@ -70,11 +72,17 @@ struct PlayerView: View {
                                         .strokeBorder(Theme.amber.opacity(0.4)))
                                     .transition(.opacity)
                             }
-                            AvatarVideoView()
-                                .frame(width: 44, height: 44)
-                                .clipShape(Circle())
-                                .overlay(Circle().strokeBorder(
-                                    Theme.amber.opacity(0.6), lineWidth: 1.5))
+                            Button {
+                                showCompanionChat = true
+                            } label: {
+                                AvatarVideoView(fixedMood: isPlaying
+                                                ? "avatar-playing" : "avatar")
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(Circle())
+                                    .overlay(Circle().strokeBorder(
+                                        Theme.amber.opacity(0.6), lineWidth: 1.5))
+                            }
+                            .buttonStyle(.plain)
                         }
                         .padding(12)
                     }
@@ -176,6 +184,14 @@ struct PlayerView: View {
             Button("加载") { Task { await loadSubtitles() } }
             Button("取消", role: .cancel) {}
         }
+        .sheet(isPresented: $showCompanionChat) {
+            AIChatView()
+                .environmentObject(store)
+        }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common)
+            .autoconnect()) { _ in
+            isPlaying = (player?.rate ?? 0) > 0
+        }
         .onAppear(perform: start)
         .onDisappear(perform: stop)
     }
@@ -205,7 +221,15 @@ struct PlayerView: View {
         NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { _ in
-            withAnimation { companionLine = "这一集看完了，好看吗？" }
+            Task { @MainActor in
+                let rec = store.favorites.first { $0.title != vodItem?.title }
+                    ?? store.history.first { $0.item.title != vodItem?.title }?.item
+                withAnimation {
+                    companionLine = rec.map {
+                        "这一集看完了，好看吗？下一部试试「\($0.title)」"
+                    } ?? "这一集看完了，好看吗？"
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { onEnded?() }
         }
 
