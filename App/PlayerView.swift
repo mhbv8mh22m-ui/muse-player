@@ -9,6 +9,7 @@ struct PlayerView: View {
     var episode: Episode?
     /// Headers returned by a plugin's play() (Referer / User-Agent ...).
     var headers: [String: String] = [:]
+    var onEnded: (() -> Void)?
 
     @EnvironmentObject private var store: Store
     @State private var player: AVPlayer?
@@ -94,6 +95,9 @@ struct PlayerView: View {
         }
         avPlayer.play()
         avPlayer.rate = Float(rate)
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { _ in onEnded?() }
 
         // Save VOD progress every 5 seconds.
         timeObserver = avPlayer.addPeriodicTimeObserver(
