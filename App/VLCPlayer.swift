@@ -20,11 +20,12 @@ struct VLCPlayerView: UIViewRepresentable {
         player.delegate = context.coordinator
         player.drawable = view
         if let url = URL(string: urlString) {
-            let media = VLCMedia(url: url)
-            for (key, value) in headers {
-                media.addOption(":http-\(key.lowercased())=\(value)")
+            if let media = VLCMedia(url: url) {
+                for (key, value) in headers {
+                    media.addOption(":http-\(key.lowercased())=\(value)")
+                }
+                player.media = media
             }
-            player.media = media
         }
         context.coordinator.player = player
         player.play()
@@ -47,7 +48,7 @@ struct VLCPlayerView: UIViewRepresentable {
         init(onEnded: (() -> Void)?) { self.onEnded = onEnded }
 
         func mediaPlayerStateChanged(_ aNotification: Notification) {
-            if player?.state == .ended {
+            if player?.state == .stopped {
                 onEnded?()
             }
         }
