@@ -23,4 +23,10 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
   tail -5 "/tmp/$scheme.log"
   if [ $code -ne 0 ]; then echo "::error::$scheme BUILD FAILED"; fail=1; else echo "$scheme BUILD SUCCEEDED"; fi
 done
+echo "=== Running unit tests ==="
+xcodebuild -project Muse.xcodeproj -scheme MuseTests -destination "platform=macOS" CODE_SIGNING_ALLOWED=NO test > /tmp/tests.log 2>&1
+code=$?
+grep -E "error:|failed|XCTAssert" /tmp/tests.log | head -30 | while IFS= read -r line; do echo "::error::Tests $line"; done
+grep -E "Test Suite|Executed" /tmp/tests.log | tail -5
+if [ $code -ne 0 ]; then echo "::error::TESTS FAILED"; fail=1; else echo "TESTS PASSED"; fi
 exit $fail
