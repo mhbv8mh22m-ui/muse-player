@@ -7,6 +7,7 @@ final class Store: ObservableObject {
     @Published var favorites: [VodItem] = [] { didSet { save(favorites, key: "favorites") } }
     @Published var favoriteChannels: [LiveChannel] = [] { didSet { save(favoriteChannels, key: "favoriteChannels") } }
     @Published var history: [HistoryEntry] = [] { didSet { save(history, key: "history") } }
+    @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
 
     private var loading = true
 
@@ -16,6 +17,7 @@ final class Store: ObservableObject {
         favorites = load([VodItem].self, key: "favorites") ?? []
         favoriteChannels = load([LiveChannel].self, key: "favoriteChannels") ?? []
         history = load([HistoryEntry].self, key: "history") ?? []
+        drives = load([DriveRecord].self, key: "drives") ?? []
         loading = false
     }
 
