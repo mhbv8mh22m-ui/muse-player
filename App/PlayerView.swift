@@ -1,0 +1,104 @@
+import AVKit
+import SwiftUI
+
+struct PlayerView: View {
+    let title: String
+    let urlString: String
+    /// Set for VOD so progress is saved and resumed; nil for live.
+    var vodItem: VodItem?
+    var episode: Episode?
+    /// Headers returned by a plugin's play() (Referer / User-Agent ...).
+    var headers: [String: String] = [:]
+
+    @EnvironmentObject private var store: Store
+    @State private var player: AVPlayer?
+    @State private var rate: Float = 1.0
+    @State private var timeObserver: Any?
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                ProgressView("正在加载…")
+            }
+        }
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { value in
+                        Button {
+                            rate = value
+                            player?.rate = value
+                        } label: {
+                            if rate == value {
+                                Label("\(value, specifier: "%g")×", systemImage: "checkmark")
+                            } else {
+                                Text("\(value, specifier: "%g")×")
+                            }
+                        }
+                    }
+                } label: {
+                    Label("\(rate, specifier: "%g")×", systemImage: "gauge.with.dots.needle.33percent")
+                }
+            }
+        }
+        .onAppear(perform: start)
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        guard player == nil, let url = URL(string: urlString) else { return }
+        let asset = headers.isEmpty
+            ? AVURLAsset(url: url)
+            : AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": headers
+            ])
+        let item = AVPlayerItem(asset: asset)
+        let avPlayer = AVPlayer(playerItem: item)
+        avPlayer.allowsExternalPlayback = true // AirPlay
+        player = avPlayer
+
+        if let episode {
+            let saved = store.savedPosition(forEpisodeURL: episode.urlString)
+            if saved > 5 {
+                avPlayer.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+            }
+        }
+        avPlayer.play()
+        avPlayer.rate = rate
+
+        // Save VOD progress every 5 seconds.
+        timeObserver = avPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 5, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            guard let vodItem, let episode else { return }
+            Task { @MainActor in
+                store.recordProgress(
+                    item: vodItem, episode: episode,
+                    position: time.seconds
+                )
+            }
+        }
+    }
+
+    private func stop() {
+        if let timeObserver {
+            player?.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        if let vodItem, let episode, let player {
+            store.recordProgress(
+                item: vodItem, episode: episode,
+                position: player.currentTime().seconds
+            )
+        }
+        player?.pause()
+        player = nil
+    }
+}
