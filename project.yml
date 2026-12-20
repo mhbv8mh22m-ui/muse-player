@@ -16,7 +16,7 @@ settings:
 packages:
   VLCKit:
     url: https://code.videolan.org/videolan/VLCKit.git
-    from: 3.6.0
+    branch: master
 
 targets:
   Muse-iOS:
