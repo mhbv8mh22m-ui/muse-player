@@ -45,3 +45,20 @@ final class MuseTests: XCTestCase {
         XCTAssertEqual(channels[0].group, "央视")
     }
 }
+
+extension MuseTests {
+    func testWebDAVParse() {
+        let xml = """
+        <?xml version="1.0"?><multistatus xmlns="DAV:">
+        <response><href>/dav/</href><propstat><prop><displayname>dav</displayname><resourcetype><collection/></resourcetype></prop></propstat></response>
+        <response><href>/dav/%E7%94%B5%E5%BD%B1/</href><propstat><prop><displayname>电影</displayname><resourcetype><collection/></resourcetype></prop></propstat></response>
+        <response><href>/dav/movie.mp4</href><propstat><prop><displayname>movie.mp4</displayname><resourcetype/><getcontentlength>1048576</getcontentlength></prop></propstat></response>
+        </multistatus>
+        """
+        let items = WebDAVParser.parse(Data(xml.utf8), requestPath: "/dav")
+        XCTAssertEqual(items.count, 2)
+        XCTAssertTrue(items[0].isDirectory)
+        XCTAssertEqual(items[0].name, "电影")
+        XCTAssertTrue(items[1].isVideo)
+    }
+}
