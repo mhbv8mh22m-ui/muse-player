@@ -58,8 +58,9 @@ extension View {
                    in: RoundedRectangle(cornerRadius: cornerRadius))
         .overlay(RoundedRectangle(cornerRadius: cornerRadius)
             .strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.35),
-                                        .white.opacity(0.05)],
+                LinearGradient(colors: [Theme.amber.opacity(0.55),
+                                        .white.opacity(0.08),
+                                        Theme.amber.opacity(0.25)],
                                startPoint: .topLeading,
                                endPoint: .bottomTrailing),
                 lineWidth: 1))
@@ -80,6 +81,21 @@ extension View {
                     .frame(width: 300, height: 300)
                     .blur(radius: 90)
                     .offset(x: 160, y: 300)
+                // Tech grid overlay
+                Canvas { context, size in
+                    let step: CGFloat = 44
+                    var path = Path()
+                    stride(from: 0, through: size.width, by: step).forEach { x in
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                    }
+                    stride(from: 0, through: size.height, by: step).forEach { y in
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                    }
+                    context.stroke(path, with: .color(Theme.amber.opacity(0.05)),
+                                   lineWidth: 0.5)
+                }
             }
             .ignoresSafeArea()
         }
