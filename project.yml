@@ -37,6 +37,8 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSMicrophoneUsageDescription: "用于和 AI 助手语音对话"
+        NSSpeechRecognitionUsageDescription: "用于把你的语音转成文字"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
