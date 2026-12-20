@@ -778,6 +778,7 @@ struct SettingsView: View {
     @AppStorage("aiEndpoint") private var aiEndpoint = "https://api.openai.com/v1/chat/completions"
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = "gpt-4o-mini"
+    @AppStorage("playbackKernel") private var kernel = "auto"
 
     var body: some View {
         NavigationStack {
@@ -1039,6 +1040,19 @@ struct SettingsView: View {
 
     private var playCard: some View {
         card("播放") {
+            HStack {
+                Text("播放内核")
+                Spacer()
+                Picker("", selection: $kernel) {
+                    Text("自动").tag("auto")
+                    Text("系统").tag("av")
+                    Text("VLC").tag("vlc")
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+            Text("自动：普通格式用系统内核（省电、画中画），MKV 等冷门格式自动切 VLC。")
+                .font(.footnote).foregroundStyle(.secondary)
             HStack {
                 Text("自动跳过片头")
                 Spacer()
