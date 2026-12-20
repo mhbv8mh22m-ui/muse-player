@@ -1,0 +1,47 @@
+import XCTest
+
+final class MuseTests: XCTestCase {
+    func testSubscriptionDecodeAndKinds() throws {
+        let json = """
+        {"sites":[
+          {"key":"a","name":"JSON源","type":1,"api":"https://example.com/api.php/provide/vod/"},
+          {"key":"b","name":"JS源","type":3,"api":"./js/rule.js","ext":"./js/ext.json"},
+          {"key":"c","name":"JAR源","type":3,"api":"csp_Demo"},
+          {"key":"d","name":"XML源","type":0,"api":"https://example.com/xml"}
+        ],"lives":[{"name":"直播","url":"https://example.com/live.m3u","type":0}]}
+        """
+        let config = try JSONDecoder().decode(TVBoxConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(config.sites.count, 4)
+        XCTAssertEqual(config.lives.count, 1)
+        XCTAssertEqual(config.sites[0].kind, .jsonCMS)
+        XCTAssertEqual(config.sites[1].kind, .jsPlugin)
+        XCTAssertEqual(config.sites[2].kind, .jarPlugin)
+        XCTAssertEqual(config.sites[3].kind, .xmlCMS)
+        let resolved = config.sites[1].resolved(against: URL(string: "https://example.com/sub/config.json"))
+        XCTAssertEqual(resolved.api, "https://example.com/sub/js/rule.js")
+    }
+
+    func testEpisodeGroups() {
+        var item = VodItem(siteKey: "a", siteName: "源", vodId: "1", title: "测试")
+        item.playFrom = "线路1$$$线路2"
+        item.playURL = "第1集$https://example.com/1.m3u8#第2集$https://example.com/2.m3u8$$$第1集$https://example.com/a.m3u8"
+        let groups = item.episodeGroups
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].episodes.count, 2)
+        XCTAssertEqual(groups[0].episodes[1].title, "第2集")
+    }
+
+    func testM3UParse() {
+        let text = """
+        #EXTM3U
+        #EXTINF:-1 group-title="央视",CCTV-1
+        https://example.com/cctv1.m3u8
+        #EXTINF:-1 group-title="卫视",湖南卫视
+        https://example.com/hunan.m3u8
+        """
+        let channels = PlaylistParser.parse(text)
+        XCTAssertEqual(channels.count, 2)
+        XCTAssertEqual(channels[0].name, "CCTV-1")
+        XCTAssertEqual(channels[0].group, "央视")
+    }
+}
