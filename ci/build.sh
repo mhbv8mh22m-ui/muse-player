@@ -15,8 +15,14 @@ logo=b64mod.b64decode(open('assets/logo.jpg.b64').read())
 open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(logo)
 open('App/Assets.xcassets/Avatar.imageset/avatar.jpg','wb').write(b64mod.b64decode(open('assets/avatar.jpg.b64').read()))
 import glob as g2
-parts=''.join(open(f).read() for f in sorted(g2.glob('assets/avatar-*.b64')))
-open('App/avatar.mp4','wb').write(b64mod.b64decode(parts))
+for name in ['avatar','avatar-working','avatar-playing','avatar-making']:
+    files=sorted(g2.glob(f'assets/{name}-*.b64'),
+                 key=lambda f: int(f.rsplit('-',1)[1].split('.')[0]))
+    if name=='avatar':
+        files=[f for f in files if f.rsplit('-',1)[1].split('.')[0].isdigit()
+               and 'working' not in f and 'playing' not in f and 'making' not in f]
+    parts=''.join(open(f).read() for f in files)
+    open(f'App/{name}.mp4','wb').write(b64mod.b64decode(parts))
 tv=b64mod.b64decode(open('assets/tv-icon.jpg.b64').read())
 import glob
 for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/*.imagestack/*.imagestacklayer/Content.imageset'):
