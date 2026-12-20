@@ -943,6 +943,7 @@ struct SettingsView: View {
     @State private var speedResults: [(name: String, ms: Int?)] = []
     @State private var testing = false
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
+    @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
     @AppStorage("aiEndpoint") private var aiEndpoint = "https://api.openai.com/v1/chat/completions"
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = "gpt-4o-mini"
