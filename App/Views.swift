@@ -110,36 +110,12 @@ struct NowView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            Circle()
-                                .fill(RadialGradient(
-                                    colors: [Theme.amber.opacity(0.45), .clear],
-                                    center: .center, startRadius: 10, endRadius: 70))
-                                .frame(width: 140, height: 140)
-                            Circle()
-                                .strokeBorder(Theme.amber.opacity(0.5), lineWidth: 1.5)
-                                .frame(width: 66, height: 66)
-                                .shadow(color: Theme.amber.opacity(0.8), radius: 10)
-                            Circle().fill(Theme.amberGradient)
-                                .frame(width: 54, height: 54)
-                                .shadow(color: Theme.amber.opacity(0.9), radius: 22)
-                            Image(systemName: "play.fill")
-                                .font(.title3.bold())
-                                .foregroundStyle(.black)
-                                .offset(x: 2)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("MUSE")
-                                .font(.system(size: 34, weight: .black, design: .rounded))
-                                .kerning(3)
-                            Text("光影之间 · 发现好电影")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.amber)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal)
+                    Image("Logo")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 420)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
 
 
                     if let featured = store.history.first?.item ?? store.favorites.first,
