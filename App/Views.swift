@@ -376,6 +376,7 @@ struct DetailView: View {
     @EnvironmentObject private var store: Store
     @State var item: VodItem
     @State private var loadingDetail = false
+    @State private var reversed = false
 
     var body: some View {
         ScrollView {
@@ -466,17 +467,29 @@ struct DetailView: View {
 
                     ForEach(item.episodeGroups, id: \.source) { group in
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(group.source).font(.headline)
+                            HStack {
+                                Text(group.source).font(.headline)
+                                Spacer()
+                                Button(reversed ? "正序" : "倒序") {
+                                    reversed.toggle()
+                                }
+                                .font(.caption)
+                                .foregroundStyle(Theme.amber)
+                                .buttonStyle(.plain)
+                            }
                             LazyVGrid(
                                 columns: [GridItem(.adaptive(minimum: 88), spacing: 10)],
                                 spacing: 10
                             ) {
-                                ForEach(group.episodes) { episode in
+                                ForEach(reversed ? group.episodes.reversed() : group.episodes) { episode in
                                     NavigationLink {
                                         ResolvePlayView(item: item, episode: episode)
                                     } label: {
                                         Text(episode.title)
                                             .lineLimit(1)
+                                            .foregroundStyle(
+                                                store.savedPosition(forEpisodeURL: episode.urlString) > 5
+                                                    ? Theme.amber : .primary)
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 8)
                                             .background(
@@ -484,7 +497,10 @@ struct DetailView: View {
                                                 in: RoundedRectangle(cornerRadius: 10)
                                             )
                                             .overlay(RoundedRectangle(cornerRadius: 10)
-                                                .strokeBorder(.white.opacity(0.10)))
+                                                .strokeBorder(
+                                                    store.savedPosition(forEpisodeURL: episode.urlString) > 5
+                                                        ? Theme.amber.opacity(0.6)
+                                                        : .white.opacity(0.10)))
                                     }
                                     .buttonStyle(.plain)
                                 }
