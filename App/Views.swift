@@ -54,8 +54,12 @@ enum Theme {
 extension View {
     /// Frosted-glass (毛玻璃) card: blur material + light edge + soft shadow.
     func glassCard(cornerRadius: CGFloat = 18) -> some View {
-        background(.ultraThinMaterial,
+        let intensity = UserDefaults.standard.double(forKey: "glassIntensity")
+        let material: Material = intensity < 0.33 ? .ultraThinMaterial
+            : intensity < 0.66 ? .thinMaterial : .regularMaterial
+        return background(material,
                    in: RoundedRectangle(cornerRadius: cornerRadius))
+        .opacity(0.75 + intensity * 0.25)
         .overlay(RoundedRectangle(cornerRadius: cornerRadius)
             .strokeBorder(
                 LinearGradient(colors: [Theme.amber.opacity(0.55),
@@ -81,7 +85,8 @@ extension View {
                     .frame(width: 300, height: 300)
                     .blur(radius: 90)
                     .offset(x: 160, y: 300)
-                // Tech grid overlay
+                // Tech grid overlay (tech style)
+                if UserDefaults.standard.string(forKey: "uiStyle") == "tech" {
                 Canvas { context, size in
                     let step: CGFloat = 44
                     var path = Path()
@@ -95,6 +100,7 @@ extension View {
                     }
                     context.stroke(path, with: .color(Theme.amber.opacity(0.05)),
                                    lineWidth: 0.5)
+                }
                 }
             }
             .ignoresSafeArea()
@@ -857,6 +863,8 @@ struct SettingsView: View {
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("accentColor") private var accentColor = "amber"
+    @AppStorage("glassIntensity") private var glassIntensity = 0.5
+    @AppStorage("uiStyle") private var uiStyle = "glass"
 
     var body: some View {
         NavigationStack {
@@ -1142,6 +1150,30 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+            HStack {
+                Text("界面风格")
+                Spacer()
+                Picker("", selection: $uiStyle) {
+                    Text("液态玻璃").tag("glass")
+                    Text("深色影院").tag("cinema")
+                    Text("科技霓虹").tag("tech")
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("玻璃强度")
+                    Spacer()
+                    Text("\(Int(glassIntensity * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.amber)
+                }
+                Slider(value: $glassIntensity, in: 0...1)
+                    .tint(Theme.amber)
+                Text("左：更透更薄 · 右：更厚更实，拖动实时预览卡片质感")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             HStack {
                 Text("播放内核")
