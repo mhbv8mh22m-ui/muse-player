@@ -775,6 +775,9 @@ struct SettingsView: View {
     @State private var speedResults: [(name: String, ms: Int?)] = []
     @State private var testing = false
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
+    @AppStorage("aiEndpoint") private var aiEndpoint = "https://api.openai.com/v1/chat/completions"
+    @AppStorage("aiKey") private var aiKey = ""
+    @AppStorage("aiModel") private var aiModel = "gpt-4o-mini"
 
     var body: some View {
         NavigationStack {
@@ -787,6 +790,7 @@ struct SettingsView: View {
                     pluginCard
                     speedCard
                     aboutCard
+                    playCard
                     downloadCard
                     aboutCard2
                 }
@@ -1021,6 +1025,19 @@ struct SettingsView: View {
     }
 
     private var aboutCard: some View {
+        card("AI 助手") {
+            Text("填入任意 OpenAI 兼容接口的密钥，底部「Muse」页就能聊天推荐了。密钥只存在本机。")
+                .font(.footnote).foregroundStyle(.secondary)
+            field("接口地址", text: $aiEndpoint)
+            SecureField("API 密钥", text: $aiKey)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
+            field("模型", text: $aiModel)
+        }
+    }
+
+    private var playCard: some View {
         card("播放") {
             HStack {
                 Text("自动跳过片头")
