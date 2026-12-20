@@ -126,7 +126,11 @@ struct DiscoverView: View {
                                     .tag(index)
                                 }
                             }
+                            #if os(macOS)
+                            .tabViewStyle(.automatic)
+                            #else
                             .tabViewStyle(.page(indexDisplayMode: .always))
+                            #endif
                             .frame(height: 420)
                         }
                       }
