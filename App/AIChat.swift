@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Built-in AI assistant ("把 Muse 放进播放器").
@@ -15,6 +16,8 @@ struct AIChatView: View {
     @State private var input = ""
     @State private var sending = false
     @State private var foundItems: [VodItem] = []
+    @AppStorage("aiVoiceReply") private var voiceReply = false
+    @AppStorage("aiMemory") private var aiMemory = ""
 
     var body: some View {
         NavigationStack {
@@ -121,6 +124,23 @@ struct AIChatView: View {
             }
             .cinemaBackground()
             .navigationTitle("AI 助手")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        voiceReply.toggle()
+                    } label: {
+                        Image(systemName: voiceReply ? "speaker.wave.2.fill" : "speaker.slash")
+                            .foregroundStyle(voiceReply ? Theme.amber : .secondary)
+                    }
+                }
+            }
+            .onChange(of: messages.count) { _, _ in
+                guard voiceReply, let last = messages.last,
+                      last.role == "assistant" else { return }
+                let utterance = AVSpeechUtterance(string: last.text)
+                utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+                AVSpeechSynthesizer().speak(utterance)
+            }
         }
     }
 
@@ -147,6 +167,14 @@ struct AIChatView: View {
                 ? "在你的源里没搜到「\(keyword)」，换个名字试试？"
                 : "帮你搜到了 \(foundItems.count) 个结果，点海报就能看："))
             return
+        }
+        if text.hasPrefix("记住") {
+            let note = String(text.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            if !note.isEmpty {
+                aiMemory = aiMemory.isEmpty ? note : aiMemory + "；" + note
+                messages.append(("assistant", "记住了：\(note)。以后推荐会参考这个。"))
+                return
+            }
         }
         if text.contains("继续") {
             if let last = store.history.first {
@@ -187,7 +215,7 @@ struct AIChatView: View {
         let system = """
         你是 Muse 播放器内置的 AI 助手，名字叫 Muse，性格温暖活泼。\
         帮用户推荐影视、解答剧情、找片。你知道用户可以让你搜片（说「搜一下片名」）。回答简洁，用中文。\
-        用户最近看过：\(history.isEmpty ? "暂无" : history)。
+        用户最近看过：\(history.isEmpty ? "暂无" : history)。用户让你记住的偏好：\(aiMemory.isEmpty ? "暂无" : aiMemory)。
         """
 
         var payload: [[String: String]] = [["role": "system", "content": system]]
