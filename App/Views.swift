@@ -112,9 +112,18 @@ struct NowView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     HStack(spacing: 14) {
                         ZStack {
+                            Circle()
+                                .fill(RadialGradient(
+                                    colors: [Theme.amber.opacity(0.45), .clear],
+                                    center: .center, startRadius: 10, endRadius: 70))
+                                .frame(width: 140, height: 140)
+                            Circle()
+                                .strokeBorder(Theme.amber.opacity(0.5), lineWidth: 1.5)
+                                .frame(width: 66, height: 66)
+                                .shadow(color: Theme.amber.opacity(0.8), radius: 10)
                             Circle().fill(Theme.amberGradient)
                                 .frame(width: 54, height: 54)
-                                .shadow(color: Theme.amber.opacity(0.55), radius: 14)
+                                .shadow(color: Theme.amber.opacity(0.9), radius: 22)
                             Image(systemName: "play.fill")
                                 .font(.title3.bold())
                                 .foregroundStyle(.black)
@@ -757,9 +766,18 @@ struct SettingsView: View {
         VStack(spacing: 8) {
             ZStack {
                 Circle()
+                    .fill(RadialGradient(
+                        colors: [Theme.amber.opacity(0.45), .clear],
+                        center: .center, startRadius: 14, endRadius: 95))
+                    .frame(width: 190, height: 190)
+                Circle()
+                    .strokeBorder(Theme.amber.opacity(0.5), lineWidth: 1.5)
+                    .frame(width: 92, height: 92)
+                    .shadow(color: Theme.amber.opacity(0.8), radius: 12)
+                Circle()
                     .fill(Theme.amberGradient)
                     .frame(width: 76, height: 76)
-                    .shadow(color: Theme.amber.opacity(0.55), radius: 20)
+                    .shadow(color: Theme.amber.opacity(0.9), radius: 28)
                 Image(systemName: "play.fill")
                     .font(.largeTitle.bold())
                     .foregroundStyle(.black)
