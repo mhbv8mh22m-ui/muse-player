@@ -18,6 +18,7 @@ struct AIChatView: View {
     @State private var foundItems: [VodItem] = []
     @AppStorage("aiVoiceReply") private var voiceReply = false
     @AppStorage("aiMemory") private var aiMemory = ""
+    @StateObject private var voice = VoiceInput()
 
     var body: some View {
         NavigationStack {
@@ -104,12 +105,23 @@ struct AIChatView: View {
                 .padding(.bottom, 6)
 
                 HStack(spacing: 10) {
-                    TextField("问问 Muse…", text: $input)
+                    TextField(voice.listening ? "正在听… \(voice.transcript)" : "问问 Muse…", text: $input)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(.white.opacity(0.07),
                                     in: RoundedRectangle(cornerRadius: 20))
                         .onSubmit { Task { await send() } }
+                    Button {
+                        voice.toggle { text in
+                            input = text
+                            Task { await send() }
+                        }
+                    } label: {
+                        Image(systemName: voice.listening ? "mic.fill" : "mic")
+                            .font(.title2)
+                            .foregroundStyle(voice.listening ? .red : Theme.amber)
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         Task { await send() }
                     } label: {
