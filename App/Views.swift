@@ -124,7 +124,7 @@ struct NowView: View {
                             Text("MUSE")
                                 .font(.system(size: 34, weight: .black, design: .rounded))
                                 .kerning(3)
-                            Text("你的私人影院")
+                            Text("光影之间 · 发现好电影")
                                 .font(.subheadline)
                                 .foregroundStyle(Theme.amber)
                         }
@@ -768,7 +768,7 @@ struct SettingsView: View {
             Text("M U S E")
                 .font(.title2.bold())
                 .tracking(6)
-            Text("你的私人影院")
+            Text("光影之间 · 发现好电影")
                 .font(.caption)
                 .foregroundStyle(Theme.amber)
         }
