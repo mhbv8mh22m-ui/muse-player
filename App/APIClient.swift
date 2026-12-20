@@ -109,6 +109,10 @@ enum APIClient {
         var typeId: String
         var typeName: String
 
+        init(typeId: String, typeName: String) {
+            self.typeId = typeId; self.typeName = typeName
+        }
+
         enum CodingKeys: String, CodingKey {
             case typeId = "type_id"
             case typeName = "type_name"
@@ -166,6 +170,18 @@ enum APIClient {
             playURL = try c.decodeFlexibleString(.playURL)
         }
 
+        init(vodId: String, title: String, pic: String? = nil,
+             remarks: String? = nil, year: String? = nil, area: String? = nil,
+             typeName: String? = nil, actor: String? = nil,
+             director: String? = nil, content: String? = nil,
+             playFrom: String? = nil, playURL: String? = nil) {
+            self.vodId = vodId; self.title = title; self.pic = pic
+            self.remarks = remarks; self.year = year; self.area = area
+            self.typeName = typeName; self.actor = actor
+            self.director = director; self.content = content
+            self.playFrom = playFrom; self.playURL = playURL
+        }
+
         func toVodItem(site: Site) -> VodItem {
             VodItem(
                 siteKey: site.key, siteName: site.name, vodId: vodId,
@@ -180,7 +196,7 @@ enum APIClient {
     private static func cmsRequest(
         site: Site, query: [URLQueryItem]
     ) async throws -> CMSResponse {
-        guard site.isJSONCMS else { throw PlayerError.unsupportedSite(site.name) }
+        guard site.isJSONCMS || site.kind == .xmlCMS else { throw PlayerError.unsupportedSite(site.name) }
         guard var components = URLComponents(string: site.api) else {
             throw PlayerError.badURL(site.api)
         }
@@ -189,6 +205,9 @@ enum APIClient {
         components.queryItems = items
         guard let url = components.url else { throw PlayerError.badURL(site.api) }
         let data = try await fetchData(url.absoluteString)
+        if site.kind == .xmlCMS {
+            return XMLCMSParser.parse(data)
+        }
         return try JSONDecoder().decode(CMSResponse.self, from: data)
     }
 
@@ -405,5 +424,93 @@ enum PlaylistParser {
             }
         }
         return channels
+    }
+}
+
+
+/// MacCMS XML API (TVBox type 0): <rss><class><ty id="1">电影</ty></class>
+/// <list><video><id>..</id><name>..</name><dl><dd flag="线路">集$url#..</dd></dl>
+enum XMLCMSParser {
+    static func parse(_ data: Data) -> APIClient.CMSResponse {
+        let delegate = Delegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        var response = APIClient.CMSResponse()
+        response.list = delegate.videos
+        response.categories = delegate.categories
+        return response
+    }
+
+    private final class Delegate: NSObject, XMLParserDelegate {
+        var videos: [APIClient.CMSVod] = []
+        var categories: [APIClient.CMSClass] = []
+        private var fields: [String: String] = [:]
+        private var element = ""
+        private var inVideo = false
+        private var playFrom: [String] = []
+        private var playURL: [String] = []
+        private var ddFlag = ""
+        private var tyId = ""
+
+        func parser(_ parser: XMLParser, didStartElement elementName: String,
+                    namespaceURI: String?, qualifiedName qName: String?,
+                    attributes attributeDict: [String: String] = [:]) {
+            element = elementName
+            if elementName == "video" {
+                inVideo = true; fields = [:]; playFrom = []; playURL = []
+            }
+            if elementName == "dd" { ddFlag = attributeDict["flag"] ?? "线路" }
+            if elementName == "ty" { tyId = attributeDict["id"] ?? "" }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            fields[element, default: ""] += string
+        }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            if let text = String(data: CDATABlock, encoding: .utf8) {
+                fields[element, default: ""] += text
+            }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement elementName: String,
+                    namespaceURI: String?, qualifiedName qName: String?) {
+            switch elementName {
+            case "dd":
+                playFrom.append(ddFlag)
+                playURL.append((fields["dd"] ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines))
+                fields["dd"] = ""
+            case "ty":
+                let name = (fields["ty"] ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tyId.isEmpty, !name.isEmpty {
+                    categories.append(.init(typeId: tyId, typeName: name))
+                }
+                fields["ty"] = ""
+            case "video":
+                func f(_ key: String) -> String? {
+                    let value = (fields[key] ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return value.isEmpty ? nil : value
+                }
+                videos.append(.init(
+                    vodId: f("id") ?? UUID().uuidString,
+                    title: f("name") ?? "未命名",
+                    pic: f("pic"),
+                    remarks: f("state") ?? f("remarks") ?? f("note"),
+                    year: f("year"), area: f("area"),
+                    typeName: f("type"), actor: f("actor"),
+                    director: f("director"), content: f("des"),
+                    playFrom: playFrom.isEmpty ? nil : playFrom.joined(separator: "$$$"),
+                    playURL: playURL.isEmpty ? nil : playURL.joined(separator: "$$$")
+                ))
+                inVideo = false
+            default:
+                break
+            }
+            _ = inVideo
+        }
     }
 }
