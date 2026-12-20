@@ -7,6 +7,7 @@ enum PlayerError: LocalizedError {
     case unsupportedSite(String)
     case sniffTimeout
     case sniffUnsupportedOnTV
+    case message(String)
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +18,7 @@ enum PlayerError: LocalizedError {
             return "「\(name)」不是 JSON 接口源"
         case .sniffTimeout: return "网页嗅探超时，未找到可播放的视频地址"
         case .sniffUnsupportedOnTV: return "该集需要网页嗅探，Apple TV 暂不支持，请在 iPhone 上播放"
+        case .message(let text): return text
         }
     }
 }
