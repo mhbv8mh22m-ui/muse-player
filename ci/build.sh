@@ -37,4 +37,14 @@ code=$?
 grep -E "error:|failed|XCTAssert" /tmp/tests.log | head -30 | while IFS= read -r line; do echo "::error::Tests $line"; done
 grep -E "Test Suite|Executed" /tmp/tests.log | tail -5
 if [ $code -ne 0 ]; then echo "::error::TESTS FAILED"; fail=1; else echo "TESTS PASSED"; fi
+echo "=== Packaging unsigned IPA for sideloading ==="
+APP=$(find ~/Library/Developer/Xcode/DerivedData -path "*Build/Products/*-iphoneos/Muse.app" -type d | head -1)
+if [ -n "$APP" ]; then
+  mkdir -p /tmp/Payload
+  cp -R "$APP" /tmp/Payload/
+  (cd /tmp && zip -qry "$GITHUB_WORKSPACE/Muse-unsigned.ipa" Payload)
+  echo "IPA packaged: $(du -h "$GITHUB_WORKSPACE/Muse-unsigned.ipa" | cut -f1)"
+else
+  echo "::error::Muse.app not found for IPA packaging"
+fi
 exit $fail
