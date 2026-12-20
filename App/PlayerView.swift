@@ -204,7 +204,10 @@ struct PlayerView: View {
         avPlayer.rate = Float(rate)
         NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-        ) { _ in onEnded?() }
+        ) { _ in
+            withAnimation { companionLine = "这一集看完了，好看吗？" }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { onEnded?() }
+        }
 
         // Save VOD progress every 5 seconds.
         timeObserver = avPlayer.addPeriodicTimeObserver(
@@ -214,9 +217,15 @@ struct PlayerView: View {
             Task { @MainActor in
                 nowSeconds = time.seconds
                 if companion {
-                    let lines = ["", "这段不错", "", "我陪你一起看",
-                                 "", "前方高能预警", "", "看得我都入迷了"]
-                    let slot = Int(time.seconds / 45) % lines.count
+                    let hour = Calendar.current.component(.hour, from: Date())
+                    let late = hour >= 23 || hour < 5
+                    let lines = late
+                        ? ["", "这么晚还在追剧呀", "", "看完这集早点睡哦",
+                           "", "我陪你，困了就眯一会儿", "", "夜深了，声音小一点"]
+                        : ["", "这段不错", "", "我陪你一起看",
+                           "", "前方高能预警", "", "看得我都入迷了",
+                           "", "这个镜头拍得真好", "", "你猜接下来会怎样"]
+                    let slot = Int(time.seconds / 40) % lines.count
                     withAnimation { companionLine = lines[slot] }
                 }
                 if !cues.isEmpty {
