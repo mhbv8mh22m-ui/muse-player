@@ -4,6 +4,8 @@ import SwiftUI
 @main
 struct MuseApp: App {
     @StateObject private var store = Store()
+    @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("accentColor") private var accentColor = "amber"
 
     init() {
         // Keep audio playing in the background / Picture in Picture.
@@ -32,8 +34,11 @@ struct MuseApp: App {
                     .tabItem { Label("Muse", systemImage: "sparkles") }
             }
             .environmentObject(store)
-            .tint(Color(red: 1.0, green: 0.72, blue: 0.25))
-            .preferredColorScheme(.dark)
+            .tint(Theme.amber)
+            .id(accentColor + appearance)
+            .preferredColorScheme(
+                appearance == "light" ? .light
+                    : appearance == "auto" ? nil : .dark)
         }
     }
 }
