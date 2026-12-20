@@ -5,6 +5,8 @@ enum PlayerError: LocalizedError {
     case http(Int)
     case emptyResponse
     case unsupportedSite(String)
+    case sniffTimeout
+    case sniffUnsupportedOnTV
 
     var errorDescription: String? {
         switch self {
@@ -13,6 +15,8 @@ enum PlayerError: LocalizedError {
         case .emptyResponse: return "服务器返回了空内容"
         case .unsupportedSite(let name):
             return "「\(name)」不是 JSON 接口源"
+        case .sniffTimeout: return "网页嗅探超时，未找到可播放的视频地址"
+        case .sniffUnsupportedOnTV: return "该集需要网页嗅探，Apple TV 暂不支持，请在 iPhone 上播放"
         }
     }
 }
