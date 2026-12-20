@@ -4,10 +4,41 @@ import SwiftUI
 // MARK: - Cinema theme
 
 enum Theme {
-    static let amber = Color(red: 1.0, green: 0.72, blue: 0.25)
-    static let amberDeep = Color(red: 0.95, green: 0.45, blue: 0.10)
+    /// Accent color chosen in Settings (amber/blue/purple/green/pink).
+    static var accentName: String {
+        UserDefaults.standard.string(forKey: "accentColor") ?? "amber"
+    }
+    static var amber: Color {
+        switch accentName {
+        case "blue": return Color(red: 0.30, green: 0.65, blue: 1.0)
+        case "purple": return Color(red: 0.72, green: 0.45, blue: 1.0)
+        case "green": return Color(red: 0.35, green: 0.90, blue: 0.55)
+        case "pink": return Color(red: 1.0, green: 0.45, blue: 0.65)
+        default: return Color(red: 1.0, green: 0.72, blue: 0.25)
+        }
+    }
+    static var amberDeep: Color {
+        switch accentName {
+        case "blue": return Color(red: 0.10, green: 0.35, blue: 0.95)
+        case "purple": return Color(red: 0.45, green: 0.20, blue: 0.90)
+        case "green": return Color(red: 0.05, green: 0.65, blue: 0.35)
+        case "pink": return Color(red: 0.90, green: 0.20, blue: 0.45)
+        default: return Color(red: 0.95, green: 0.45, blue: 0.10)
+        }
+    }
+    static var isLight: Bool {
+        UserDefaults.standard.string(forKey: "appearance") == "light"
+    }
     static var background: LinearGradient {
-        LinearGradient(
+        if isLight {
+            return LinearGradient(
+                colors: [Color(red: 0.99, green: 0.97, blue: 0.94),
+                         Color(red: 0.96, green: 0.94, blue: 0.92),
+                         Color.white],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        }
+        return LinearGradient(
             colors: [Color(red: 0.10, green: 0.08, blue: 0.06),
                      Color(red: 0.04, green: 0.04, blue: 0.05),
                      Color.black],
@@ -779,6 +810,8 @@ struct SettingsView: View {
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = "gpt-4o-mini"
     @AppStorage("playbackKernel") private var kernel = "auto"
+    @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("accentColor") private var accentColor = "amber"
 
     var body: some View {
         NavigationStack {
@@ -1040,6 +1073,33 @@ struct SettingsView: View {
 
     private var playCard: some View {
         card("播放") {
+            HStack {
+                Text("外观模式")
+                Spacer()
+                Picker("", selection: $appearance) {
+                    Text("深色影院").tag("dark")
+                    Text("浅色").tag("light")
+                    Text("跟随系统").tag("auto")
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+            HStack {
+                Text("主题色")
+                Spacer()
+                ForEach([("amber", Color.orange), ("blue", Color.blue),
+                         ("purple", Color.purple), ("green", Color.green),
+                         ("pink", Color.pink)], id: \.0) { name, color in
+                    Button {
+                        accentColor = name
+                    } label: {
+                        Circle().fill(color).frame(width: 26, height: 26)
+                            .overlay(Circle().strokeBorder(
+                                .white, lineWidth: accentColor == name ? 2.5 : 0))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             HStack {
                 Text("播放内核")
                 Spacer()
