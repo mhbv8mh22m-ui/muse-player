@@ -67,7 +67,7 @@ struct PosterCard: View {
             Text(item.title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
-            Text(item.siteName)
+            Text(item.metaLine.isEmpty ? item.siteName : item.metaLine)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -80,10 +80,24 @@ struct EmptyHint: View {
     let message: String
 
     var body: some View {
-        ContentUnavailableView(
-            title, systemImage: "play.rectangle.on.rectangle",
-            description: Text(message)
-        )
+        VStack(spacing: 14) {
+            ZStack {
+                Circle().fill(Theme.amberGradient)
+                    .frame(width: 64, height: 64)
+                    .shadow(color: Theme.amber.opacity(0.5), radius: 16)
+                Image(systemName: "play.fill")
+                    .font(.title2.bold())
+                    .foregroundStyle(.black)
+                    .offset(x: 2)
+            }
+            Text(title).font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -189,6 +203,15 @@ struct NowView: View {
                                             Text(entry.episodeTitle)
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
+                                            if entry.positionSeconds > 5 {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "play.fill")
+                                                        .font(.caption2)
+                                                    Text("看到 \(Int(entry.positionSeconds) / 60):\(String(format: "%02d", Int(entry.positionSeconds) % 60))")
+                                                        .font(.caption2)
+                                                }
+                                                .foregroundStyle(Theme.amber)
+                                            }
                                         }
                                     }
                                     .buttonStyle(.plain)
@@ -372,6 +395,20 @@ struct DetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if let pic = item.pic, let picURL = URL(string: pic) {
+                    AsyncImage(url: picURL) { image in
+                        image.resizable().aspectRatio(16 / 9, contentMode: .fill)
+                    } placeholder: {
+                        Color.white.opacity(0.06).aspectRatio(16 / 9, contentMode: .fill)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .overlay(LinearGradient(colors: [.clear, .black.opacity(0.9)],
+                                            startPoint: .center, endPoint: .bottom))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20)
+                        .strokeBorder(.white.opacity(0.12)))
+                }
                 HStack(alignment: .top, spacing: 16) {
                     AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
                         image.resizable().aspectRatio(2 / 3, contentMode: .fill)
@@ -606,6 +643,8 @@ struct LiveView: View {
                                         } label: {
                                             Image(systemName: store.isFavoriteChannel(channel)
                                                 ? "heart.fill" : "heart")
+                                                .foregroundStyle(store.isFavoriteChannel(channel)
+                                                    ? Theme.amber : .secondary)
                                         }
                                         .buttonStyle(.plain)
                                     }
