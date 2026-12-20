@@ -18,6 +18,7 @@ struct DiscoverView: View {
     @State private var error: String?
     @AppStorage("discoverLayout") private var layout = "grid3"
     @AppStorage("discoverSort") private var sort = "hot"
+    @State private var heroIndex = 0
 
     private var sortedItems: [DiscoverItem] {
         switch sort {
@@ -88,6 +89,47 @@ struct DiscoverView: View {
                     EmptyHint(title: "加载失败", message: error)
                 } else {
                     ScrollView {
+                      VStack(spacing: 0) {
+                        if !sortedItems.isEmpty {
+                            TabView(selection: $heroIndex) {
+                                ForEach(Array(sortedItems.prefix(8).enumerated()),
+                                        id: \.offset) { index, item in
+                                    ZStack(alignment: .bottom) {
+                                        AsyncImage(url: URL(string: item.poster ?? "")) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: { Theme.amberGradient }
+                                        .frame(height: 420)
+                                        .clipped()
+                                        LinearGradient(
+                                            colors: [.clear, .black.opacity(0.9)],
+                                            startPoint: .center, endPoint: .bottom)
+                                        VStack(spacing: 6) {
+                                            Text(item.title)
+                                                .font(.largeTitle.bold())
+                                                .foregroundStyle(.white)
+                                            Text([item.year,
+                                                  item.rating.map { "评分 " + $0 }]
+                                                .compactMap { $0 }
+                                                .joined(separator: " · "))
+                                                .font(.subheadline)
+                                                .foregroundStyle(.white.opacity(0.85))
+                                            Text("\(92 - index * 3)% 匹配")
+                                                .font(.caption.bold())
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 4)
+                                                .background(.ultraThinMaterial,
+                                                            in: Capsule())
+                                                .foregroundStyle(Theme.amber)
+                                        }
+                                        .padding(.bottom, 28)
+                                    }
+                                    .tag(index)
+                                }
+                            }
+                            .tabViewStyle(.page(indexDisplayMode: .always))
+                            .frame(height: 420)
+                        }
+                      }
                       if layout == "list" {
                         LazyVStack(spacing: 12) {
                             ForEach(sortedItems) { item in
