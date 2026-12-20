@@ -9,6 +9,7 @@ struct MuseApp: App {
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now
+    @State private var showSplash = true
 
     init() {
         #if os(iOS) || os(tvOS)
@@ -25,6 +26,7 @@ struct MuseApp: App {
 
     var body: some Scene {
         WindowGroup {
+          ZStack {
             TabView(selection: $selection) {
                 ForEach(tabs) { tab in
                     Group {
@@ -55,6 +57,16 @@ struct MuseApp: App {
             .preferredColorScheme(
                 appearance == "light" ? .light
                     : appearance == "auto" ? nil : .dark)
+            if showSplash {
+                SplashView()
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+          }
+          .task {
+              try? await Task.sleep(for: .seconds(2.2))
+              withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
+          }
         }
     }
 }
