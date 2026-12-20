@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import SwiftUI
 
 enum AppTab: String, CaseIterable, Identifiable {
@@ -155,13 +156,9 @@ struct GlassTabBar: View {
                             lineWidth: 2.5)
                         .frame(width: 58, height: 58)
                         .rotationEffect(.degrees(spin ? 360 : 0))
-                    Image("Avatar")
-                        .resizable()
-                        .scaledToFill()
+                    AvatarVideoView()
                         .frame(width: 50, height: 50)
                         .clipShape(Circle())
-                        .scaleEffect(breathe ? 1.06 : 0.96)
-                        .offset(y: breathe ? -2 : 1)
                         .shadow(color: Theme.amber.opacity(0.65),
                                 radius: breathe ? 14 : 7)
                 }
@@ -173,5 +170,36 @@ struct GlassTabBar: View {
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+/// The living Muse: looping avatar video (the character itself moves,
+/// like in the chat interface), muted and cropped to a circle.
+struct AvatarVideoView: View {
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+                    .disabled(true)
+            } else {
+                Image("Avatar").resizable().scaledToFill()
+            }
+        }
+        .onAppear {
+            guard player == nil,
+                  let url = Bundle.main.url(forResource: "avatar",
+                                            withExtension: "mp4") else { return }
+            let item = AVPlayerItem(url: url)
+            let queue = AVQueuePlayer()
+            queue.isMuted = true
+            looper = AVPlayerLooper(player: queue, templateItem: item)
+            player = queue
+            queue.play()
+        }
+        .onDisappear { player?.pause() }
     }
 }
