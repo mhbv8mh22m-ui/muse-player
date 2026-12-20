@@ -24,6 +24,8 @@ struct MuseApp: App {
                     .tabItem { Label("搜索", systemImage: "magnifyingglass") }
                 FavoritesView()
                     .tabItem { Label("收藏", systemImage: "heart") }
+                DriveListView()
+                    .tabItem { Label("网盘", systemImage: "externaldrive") }
                 SettingsView()
                     .tabItem { Label("设置", systemImage: "gearshape") }
             }
