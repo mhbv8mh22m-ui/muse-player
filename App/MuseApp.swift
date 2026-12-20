@@ -20,14 +20,14 @@ enum AppTab: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .now: return "play.rectangle.fill"
-        case .sources: return "antenna.radiowaves.left.and.right"
-        case .live: return "tv"
-        case .search: return "magnifyingglass"
-        case .discover: return "safari"
-        case .favorites: return "heart"
-        case .drive: return "externaldrive"
-        case .settings: return "gearshape"
+        case .now: return "play.tv.fill"
+        case .sources: return "dot.radiowaves.left.and.right"
+        case .live: return "tv.fill"
+        case .search: return "magnifyingglass.circle.fill"
+        case .discover: return "safari.fill"
+        case .favorites: return "heart.fill"
+        case .drive: return "externaldrive.fill"
+        case .settings: return "slider.horizontal.3"
         case .assistant: return "sparkles"
         }
     }
