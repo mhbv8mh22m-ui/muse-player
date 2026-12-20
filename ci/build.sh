@@ -33,7 +33,7 @@ for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/App Icon - Small
 print('logo restored')
 PYEOF
 brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
-cat assets/splash-*.b64 | base64 -d > App/splash.mp4
+ls assets/splash-*.b64 | sort -V | xargs cat | base64 -d > App/splash.mp4
 xcodegen generate
 fail=0
 for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS" "Muse-macOS|platform=macOS"; do
