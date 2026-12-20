@@ -1,7 +1,7 @@
 import CommonCrypto
 import CryptoKit
 import Foundation
-import JavaScriptCore
+@preconcurrency import JavaScriptCore
 
 enum PluginError: LocalizedError {
     case scriptFetch(String)
@@ -745,30 +745,21 @@ enum AESHelper {
             : (Data(base64Encoded: input) ?? Data())
         guard !inputData.isEmpty else { return "" }
 
-        let ivData = Data(iv.utf8)
+        let ivBytes = [UInt8](iv.utf8)
         var outLength = 0
-        var out = Data(count: inputData.count + kCCBlockSizeAES128)
-        let status = out.withUnsafeMutableBytes { outBytes in
-            inputData.withUnsafeBytes { inBytes in
-                keyData.withUnsafeBytes { keyBytes in
-                    ivData.withUnsafeBytes { ivBytes in
-                        CCCrypt(
-                            CCOperation(encrypt ? kCCEncrypt : kCCDecrypt),
-                            CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionPKCS7Padding
-                                | (useECB ? kCCOptionECBMode : 0)),
-                            keyBytes.baseAddress, keyData.count,
-                            useECB ? nil : ivBytes.baseAddress,
-                            inBytes.baseAddress, inputData.count,
-                            outBytes.baseAddress, out.count,
-                            &outLength
-                        )
-                    }
-                }
-            }
-        }
+        var outBytes = [UInt8](repeating: 0, count: inputData.count + kCCBlockSizeAES128)
+        let status = CCCrypt(
+            CCOperation(encrypt ? kCCEncrypt : kCCDecrypt),
+            CCAlgorithm(kCCAlgorithmAES),
+            CCOptions(kCCOptionPKCS7Padding | (useECB ? kCCOptionECBMode : 0)),
+            [UInt8](keyData), keyData.count,
+            useECB ? nil : ivBytes,
+            [UInt8](inputData), inputData.count,
+            &outBytes, outBytes.count,
+            &outLength
+        )
         guard status == kCCSuccess else { return "" }
-        out.count = outLength
+        let out = Data(outBytes.prefix(outLength))
         return encrypt
             ? out.base64EncodedString()
             : (String(data: out, encoding: .utf8) ?? "")
