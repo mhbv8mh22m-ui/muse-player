@@ -78,26 +78,7 @@ struct GlassTabBar: View {
                     Button {
                         selection = tab
                     } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 23, weight: .semibold))
-                            Text(tab.title)
-                                .font(.footnote.weight(.semibold))
-                        }
-                        .foregroundStyle(selection == tab ? Theme.amber : Color.white.opacity(0.85))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background {
-                            if selection == tab {
-                                Capsule()
-                                    .fill(Theme.amber.opacity(0.16))
-                                    .overlay(Capsule().strokeBorder(
-                                        Theme.amber.opacity(0.45), lineWidth: 0.8))
-                                    .padding(.horizontal, 6)
-                            }
-                        }
-                        .shadow(color: selection == tab
-                                ? Theme.amber.opacity(0.5) : .clear, radius: 8)
+                        TabBarItem(tab: tab, selected: selection == tab)
                     }
                     .buttonStyle(.plain)
                 }
@@ -136,31 +117,12 @@ struct GlassTabBar: View {
         Button {
             selection = .assistant
         } label: {
-            VStack(spacing: 3) {
-                ZStack {
-                    Circle()
-                        .strokeBorder(
-                            AngularGradient(
-                                colors: [Theme.amber, .clear, Theme.amberDeep, .clear, Theme.amber],
-                                center: .center),
-                            lineWidth: 2.5)
-                        .frame(width: 58, height: 58)
-                        .rotationEffect(.degrees(spin ? 360 : 0))
-                    AvatarVideoView()
-                        .frame(width: 50, height: 50)
-                        .clipShape(Circle())
-                        .shadow(color: Theme.amber.opacity(0.65),
-                                radius: breathe ? 14 : 7)
-                }
-                .offset(y: -14)
-                Text("助手")
-                    .font(.caption2)
-                    .foregroundStyle(selection == .assistant ? Theme.amber : .secondary)
-                    .offset(y: -12)
-            }
+            AssistantTabLabel(selected: selection == .assistant,
+                              breathe: breathe, spin: spin)
         }
         .buttonStyle(.plain)
     }
+
 }
 
 
@@ -208,5 +170,89 @@ struct AvatarVideoView: View {
         looper = AVPlayerLooper(player: queue, templateItem: item)
         player = queue
         queue.play()
+    }
+}
+
+
+/// One bottom-bar item with an obvious tvOS focus state (zoom + amber
+/// capsule), distinct from the merely-selected state.
+struct TabBarItem: View {
+    let tab: AppTab
+    let selected: Bool
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: tab.icon)
+                .font(.system(size: 23, weight: .semibold))
+            Text(tab.title)
+                .font(.footnote.weight(.semibold))
+        }
+        .foregroundStyle(focused || selected
+                         ? Theme.amber : Color.white.opacity(0.85))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background {
+            if focused {
+                Capsule()
+                    .fill(Theme.amber.opacity(0.30))
+                    .overlay(Capsule().strokeBorder(
+                        Theme.amber, lineWidth: 1.6))
+                    .padding(.horizontal, 4)
+            } else if selected {
+                Capsule()
+                    .fill(Theme.amber.opacity(0.16))
+                    .overlay(Capsule().strokeBorder(
+                        Theme.amber.opacity(0.45), lineWidth: 0.8))
+                    .padding(.horizontal, 6)
+            }
+        }
+        #if os(tvOS)
+        .scaleEffect(focused ? 1.14 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8),
+                   value: focused)
+        #endif
+        .shadow(color: focused || selected
+                ? Theme.amber.opacity(0.5) : .clear, radius: 8)
+    }
+}
+
+/// Center assistant button label with tvOS focus zoom + brighter ring.
+struct AssistantTabLabel: View {
+    let selected: Bool
+    let breathe: Bool
+    let spin: Bool
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ZStack {
+                Circle()
+                    .strokeBorder(
+                        AngularGradient(
+                            colors: [Theme.amber, .clear, Theme.amberDeep,
+                                     .clear, Theme.amber],
+                            center: .center),
+                        lineWidth: focused ? 4 : 2.5)
+                    .frame(width: 58, height: 58)
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+                AvatarVideoView()
+                    .frame(width: 50, height: 50)
+                    .clipShape(Circle())
+                    .shadow(color: Theme.amber.opacity(0.65),
+                            radius: breathe ? 14 : 7)
+            }
+            .offset(y: -14)
+            Text("助手")
+                .font(.caption2)
+                .foregroundStyle(focused || selected
+                                 ? Theme.amber : .secondary)
+                .offset(y: -12)
+        }
+        #if os(tvOS)
+        .scaleEffect(focused ? 1.16 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8),
+                   value: focused)
+        #endif
     }
 }
