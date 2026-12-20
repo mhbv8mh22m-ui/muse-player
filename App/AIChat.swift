@@ -11,8 +11,20 @@ struct AIChatView: View {
     @AppStorage("aiModel") private var model = "gpt-4o-mini"
 
     @State private var messages: [(role: String, text: String)] = [
-        ("assistant", "你好，我是 Muse。想看什么？我可以帮你推荐影片、找片，或者聊聊剧情。")
+        ("assistant", AIChatView.greeting())
     ]
+
+    static func greeting() -> String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<9: return "早上好呀，刘杰。昨晚睡得好吗？想看点什么开启新一天？"
+        case 9..<12: return "上午好。我在这儿陪你，想看片还是聊聊？"
+        case 12..<14: return "中午好，吃饭了吗？边吃边看一集怎么样？"
+        case 14..<18: return "下午好。累了就歇会儿，我帮你找部好片。"
+        case 18..<23: return "晚上好，追剧时间到。想继续上次的，还是换部新的？"
+        default: return "这么晚还没睡呀，我陪你。看完一集就休息，好吗？"
+        }
+    }
     @State private var input = ""
     @State private var sending = false
     @State private var foundItems: [VodItem] = []
