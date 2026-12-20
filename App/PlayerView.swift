@@ -20,7 +20,30 @@ struct PlayerView: View {
             if let player {
                 VideoPlayer(player: player)
             } else {
-                ProgressView("正在加载…")
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    VStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(LinearGradient(
+                                    colors: [Color(red: 1.0, green: 0.72, blue: 0.25),
+                                             Color(red: 0.95, green: 0.45, blue: 0.10)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 72, height: 72)
+                                .shadow(color: Color(red: 1.0, green: 0.72, blue: 0.25).opacity(0.55),
+                                        radius: 20)
+                            Image(systemName: "play.fill")
+                                .font(.title.bold())
+                                .foregroundStyle(.black)
+                                .offset(x: 3)
+                        }
+                        ProgressView()
+                            .tint(Color(red: 1.0, green: 0.72, blue: 0.25))
+                        Text("正在加载…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .navigationTitle(title)
