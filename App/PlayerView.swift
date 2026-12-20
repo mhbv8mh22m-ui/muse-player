@@ -15,6 +15,8 @@ struct PlayerView: View {
     @State private var player: AVPlayer?
     @AppStorage("playbackRate") private var rate: Double = 1.0
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
+    @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
+    @State private var outroTriggered = false
     @AppStorage("playbackKernel") private var kernel = "auto"
     @State private var timeObserver: Any?
     @State private var cues: [SubtitleCue] = []
@@ -240,6 +242,16 @@ struct PlayerView: View {
         ) { time in
             Task { @MainActor in
                 nowSeconds = time.seconds
+                if skipOutro > 0, !outroTriggered, episode != nil,
+                   let duration = player?.currentItem?.duration.seconds,
+                   duration.isFinite, duration > skipOutro + 60,
+                   time.seconds >= duration - skipOutro {
+                    outroTriggered = true
+                    withAnimation { companionLine = "片尾到了，马上连播下一集" }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        onEnded?()
+                    }
+                }
                 if companion {
                     let hour = Calendar.current.component(.hour, from: Date())
                     let late = hour >= 23 || hour < 5
