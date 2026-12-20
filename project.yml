@@ -13,11 +13,8 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: "" # Fill in your Apple Developer team ID in Xcode
 
-packages:
-  VLCKit:
-    url: https://code.videolan.org/videolan/VLCKit.git
-    branch: master
-
+# VLCKit SPM dependency removed 2026-12-21: package resolution failed in CI.
+# VLCPlayer.swift is behind canImport(VLCKit); re-add package to re-enable.
 targets:
   Muse-iOS:
     type: application
@@ -46,7 +43,6 @@ targets:
     dependencies:
       - target: MuseWidget
         embed: true
-      - package: VLCKit
 
   Muse-macOS:
     type: application
@@ -87,7 +83,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         TARGETED_DEVICE_FAMILY: "3"
     dependencies:
-      - package: VLCKit
 
   MuseTests:
     type: bundle.unit-test
