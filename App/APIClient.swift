@@ -365,18 +365,20 @@ enum PlaylistParser {
         var pendingName: String?
         var pendingGroup = "直播"
         var pendingLogo: String?
+        var pendingTvgId: String?
 
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#EXTINF") {
                 pendingGroup = attribute("group-title", in: line) ?? "直播"
                 pendingLogo = attribute("tvg-logo", in: line)
+                pendingTvgId = attribute("tvg-id", in: line)
                 pendingName = line.components(separatedBy: ",").last?
                     .trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("http"), let name = pendingName, !name.isEmpty {
                 channels.append(LiveChannel(
                     name: name, group: pendingGroup,
-                    urlString: line, logo: pendingLogo
+                    urlString: line, logo: pendingLogo, tvgId: pendingTvgId
                 ))
                 pendingName = nil
                 pendingLogo = nil
@@ -396,6 +398,13 @@ enum PlaylistParser {
     /// TVBox TXT format:
     ///   分组名,#genre#
     ///   频道名,http://...  (multiple URLs separated by #)
+    static func epgURL(in text: String) -> String? {
+        for line in text.components(separatedBy: .newlines) where line.hasPrefix("#EXTM3U") {
+            return attribute("x-tvg-url", in: line) ?? attribute("url-tvg", in: line)
+        }
+        return nil
+    }
+
     static func parseTXT(_ text: String) -> [LiveChannel] {
         var channels: [LiveChannel] = []
         var group = "直播"
