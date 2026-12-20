@@ -9,6 +9,8 @@ struct SplashView: View {
     @State private var playGlow = 0.0
     @State private var textOpacity = 0.0
     @State private var spin = 0.0
+    @State private var walkOffset = CGSize.zero
+    @State private var walking = false
 
     var body: some View {
         ZStack {
@@ -32,10 +34,11 @@ struct SplashView: View {
                         .scaleEffect(ringScale)
                         .opacity(ringOpacity)
 
-                    AvatarVideoView(fixedMood: "avatar")
+                    AvatarVideoView(fixedMood: walking ? "avatar-playing" : "avatar")
                         .frame(width: 150, height: 150)
                         .clipShape(Circle())
                         .scaleEffect(avatarScale)
+                        .offset(walkOffset)
 
                     Image(systemName: "play.fill")
                         .font(.system(size: 44))
@@ -72,6 +75,20 @@ struct SplashView: View {
             }
             withAnimation(.easeIn(duration: 0.6).delay(0.8)) {
                 textOpacity = 1
+            }
+            // Walk out of the icon and climb onto the MUSE letters.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                walking = true
+                withAnimation(.easeInOut(duration: 0.9)) {
+                    walkOffset = CGSize(width: 30, height: 150)
+                    avatarScale = 0.55
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.9) {
+                walking = false
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
+                    walkOffset = CGSize(width: 30, height: 138)
+                }
             }
         }
     }
