@@ -28,7 +28,9 @@ final class Sniffer: NSObject {
             continuation = cont
             let config = WKWebViewConfiguration()
             config.mediaTypesRequiringUserActionForPlayback = []
+            #if os(iOS)
             config.allowsInlineMediaPlayback = true
+            #endif
             let hook = """
             (function(){
               function report(u){ try{ if(u && (String(u).indexOf('.m3u8')>=0 || String(u).indexOf('.mp4')>=0)) window.webkit.messageHandlers.museSniff.postMessage(String(u)); }catch(e){} }
