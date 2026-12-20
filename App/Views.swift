@@ -865,6 +865,7 @@ struct SettingsView: View {
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
+    @AppStorage("tmdbKey") private var tmdbKey = ""
 
     var body: some View {
         NavigationStack {
@@ -877,6 +878,7 @@ struct SettingsView: View {
                     pluginCard
                     speedCard
                     aboutCard
+                    aiCard
                     playCard
                     downloadCard
                     aboutCard2
@@ -1110,6 +1112,17 @@ struct SettingsView: View {
     }
 
     private var aboutCard: some View {
+        card("发现") {
+            Text("豆瓣热门免配置直接看；TMDB 趋势需要填你自己的 TMDB API 密钥。")
+                .font(.footnote).foregroundStyle(.secondary)
+            SecureField("TMDB API 密钥", text: $tmdbKey)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
+        }
+    }
+
+    private var aiCard: some View {
         card("AI 助手") {
             Text("填入任意 OpenAI 兼容接口的密钥，底部「Muse」页就能聊天推荐了。密钥只存在本机。")
                 .font(.footnote).foregroundStyle(.secondary)
