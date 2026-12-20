@@ -111,11 +111,11 @@ struct GlassTabBar: View {
                     } label: {
                         VStack(spacing: 3) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 20))
+                                .font(.system(size: 23, weight: .semibold))
                             Text(tab.title)
-                                .font(.caption2)
+                                .font(.footnote.weight(.semibold))
                         }
-                        .foregroundStyle(selection == tab ? Theme.amber : .secondary)
+                        .foregroundStyle(selection == tab ? Theme.amber : Color.white.opacity(0.85))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background {
