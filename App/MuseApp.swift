@@ -19,6 +19,17 @@ struct MuseApp: App {
         #endif
     }
 
+    /// Extra bottom inset so scrollable content / the assistant
+    /// input can clear the floating glass bar (taller now that
+    /// tab labels are a size larger) instead of hiding under it.
+    private var bottomBarClearance: CGFloat {
+        #if os(macOS)
+        return 88
+        #else
+        return 56
+        #endif
+    }
+
     private var tabs: [AppTab] {
         let selected = visibleTabs.split(separator: ",")
             .compactMap { AppTab(rawValue: String($0)) }
@@ -51,6 +62,7 @@ struct MuseApp: App {
                         case .assistant: AIChatView()
                         }
                     }
+                    .safeAreaPadding(.bottom, bottomBarClearance)
                     #if !os(macOS)
                     .toolbar(.hidden, for: .tabBar)
                     #endif
@@ -86,6 +98,7 @@ struct MuseApp: App {
                     }
             }
           }
+          .museReadableTextSize()
           .task {
               try? await Task.sleep(for: .seconds(10))
               withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
@@ -123,8 +136,14 @@ struct GlassTabBar: View {
         .padding(.top, 10)
         .padding(.bottom, 6)
         .background {
+            // 底栏不能太透、标签必须清楚可读：用更实的 regular
+            // 毛玻璃再压一层底色，玻璃感保留但文字不被背景吃掉。
             RoundedRectangle(cornerRadius: 28)
-                .fill(.ultraThinMaterial)
+                .fill(.regularMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 28)
+                    .fill(Theme.isLight
+                          ? Color.white.opacity(0.35)
+                          : Color.black.opacity(0.38)))
                 .overlay(RoundedRectangle(cornerRadius: 28)
                     .strokeBorder(
                         LinearGradient(
