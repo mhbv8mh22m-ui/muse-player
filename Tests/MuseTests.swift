@@ -443,3 +443,23 @@ extension MuseTests {
         XCTAssertTrue(late.contains("休息") || late.contains("睡"))
     }
 }
+
+extension MuseTests {
+    func testCloudSyncScopeExcludesSensitiveData() {
+        // 真同步：收藏/历史/收藏频道 + 偏好 + 助手记忆。
+        XCTAssertEqual(Set(CloudSyncManager.storeKeys),
+                       ["favorites", "history", "favoriteChannels"])
+        XCTAssertTrue(CloudSyncManager.preferenceKeys.contains("aiMemory"))
+        XCTAssertTrue(CloudSyncManager.preferenceKeys.contains("companionMode"))
+        // 不同步：订阅/账号/密钥/PIN 等敏感数据绝不能进同步清单。
+        let all = CloudSyncManager.storeKeys
+            + CloudSyncManager.preferenceKeys
+        for sensitive in ["subscriptions", "playlists", "drives",
+                          "mediaServers", "aiKey", "tmdbKey",
+                          "openSubtitlesKey", "aiEndpoint"] {
+            XCTAssertFalse(all.contains(sensitive),
+                           "\(sensitive) 不应同步")
+        }
+        XCTAssertLessThan(CloudSyncManager.maxValueBytes, 1_000_000)
+    }
+}

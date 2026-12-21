@@ -4,7 +4,7 @@ import SwiftUI
 /// 内置助手 Muse 本人 —— Muse One 的核心优势。
 ///
 /// 不是普通问答机器人：他陪刘杰看片（陪看情绪与助手页共享
-/// MusePresence 状态）、记得口味与进度（只存在本机）、不用填
+/// MusePresence 状态）、记得口味与进度（存本机，可经 iCloud 同步）、不用填
 /// Key 就能搜片/续播/按心情推荐/整理片单/控制播放/语音对话。
 /// 只有开放式大模型闲聊需要用户自备 Key，界面诚实标注。
 struct AIChatView: View {
@@ -141,7 +141,7 @@ struct AIChatView: View {
                 Text(presence.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text("只有 Muse One 有我陪你看 · 记忆只在这台设备上")
+                Text("只有 Muse One 有我陪你看 · 记忆存本机，可开 iCloud 同步")
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -441,7 +441,7 @@ struct AIChatView: View {
         case .remember(let note):
             aiMemory = AssistantMemory.adding(note, to: aiMemory)
             reply(AssistantPhrases.pick([
-                "记住了：\(note)。以后挑片我会想着这个，记忆只存在这台设备上。",
+                "记住了：\(note)。以后挑片我会想着这个，记忆存在本机，开了 iCloud 同步会经你的 iCloud 到其他设备。",
                 "好，\(note)——刻在小本本上了。想让我忘掉随时说。",
             ], seed: messages.count), proud: true)
         case .forgetAll:
@@ -699,7 +699,7 @@ struct AIChatView: View {
         var lines: [String] = []
         let entries = AssistantMemory.entries(aiMemory)
         if entries.isEmpty {
-            lines.append("你还没让我记偏好。说「记住我喜欢科幻」我就记下，只存在这台设备上。")
+            lines.append("你还没让我记偏好。说「记住我喜欢科幻」我就记下，存在本机（可经 iCloud 同步）。")
         } else {
             lines.append("我记着的：\(entries.joined(separator: "；"))。")
         }

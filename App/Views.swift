@@ -1152,6 +1152,7 @@ struct SettingsView: View {
     @State private var clearingCache = false
     @State private var confirmingClearCache = false
     @ObservedObject private var parentalLock = ParentalLock.shared
+    @ObservedObject private var cloudSync = CloudSyncManager.shared
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
     @AppStorage("playbackRate") private var playbackRate: Double = 1.0
     @AppStorage("companionMode") private var companionMode = true
@@ -1305,6 +1306,7 @@ struct SettingsView: View {
 
     private var dataSummary: String {
         "历史 \(store.history.count) 条 · 缓存 \(cacheSizeText) · "
+            + "iCloud 同步\(cloudSync.enabled ? "开" : "关") · "
             + "儿童模式\(parentalLock.kidsMode ? "已开启" : "关")"
     }
 
@@ -1375,6 +1377,7 @@ struct SettingsView: View {
 
     private var dataPage: some View {
         subpage("数据与缓存") {
+            iCloudCard
             historyCard
             downloadCard
             kidsCard
@@ -1999,6 +2002,55 @@ struct SettingsView: View {
 
     // MARK: 4 的卡片
 
+    private var iCloudCard: some View {
+        card("iCloud 同步") {
+            Toggle(isOn: $cloudSync.enabled) {
+                Label("iCloud 同步", systemImage: "icloud")
+            }.tint(Theme.amber)
+            HStack(spacing: 6) {
+                Image(systemName: cloudSync.enabled && cloudSync.isAvailable
+                      ? "checkmark.icloud.fill" : "icloud.slash")
+                    .foregroundStyle(cloudSync.enabled && cloudSync.isAvailable
+                                     ? Theme.amber : .secondary)
+                Text(cloudSync.statusText)
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text("同步内容：收藏、播放历史、收藏频道、外观与播放偏好、陪看设置、助手记忆、搜索历史——经你自己的 iCloud 在 iPhone / iPad / Mac / Apple TV 间同步。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Text("不同步：订阅源、直播列表、网盘与媒体库账号、API 密钥、家长锁 PIN、下载与缓存。这些敏感或体积大的数据只存在本机。")
+                .font(.footnote).foregroundStyle(.secondary)
+            if let last = cloudSync.lastSyncRequestAt {
+                Text("上次请求同步：\(syncTimeText(last))")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let received = cloudSync.lastReceivedAt {
+                Text("上次收到其他设备更新：\(syncTimeText(received))")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Button {
+                let accepted = cloudSync.synchronizeNow()
+                message = accepted
+                    ? "已请求同步。iCloud 由系统调度，到达其他设备可能需要一点时间。"
+                    : "同步请求没被系统接受：确认已登录 iCloud，且开发者账号已开启 iCloud 能力。"
+            } label: {
+                Label("立即同步", systemImage: "arrow.triangle.2.circlepath.icloud")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.droplet)
+            .disabled(!cloudSync.enabled)
+            Text("真机同步前提：开发者账号为 App ID 开启 iCloud 能力（Key-value storage），工程已带对应 entitlement；未开启时这里会显示「未检测到 iCloud」，数据只存本机。关掉开关不会删除已同步到 iCloud 的数据。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func syncTimeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter.string(from: date)
+    }
+
     private var historyCard: some View {
         card("播放历史") {
             linkRow("播放历史", "clock.arrow.circlepath",
@@ -2088,7 +2140,7 @@ struct SettingsView: View {
 
     private var aiCard: some View {
         card("Muse 本人 · Muse One 独有") {
-            Text("别家播放器没有他：底栏中间、助手页、陪看画面里是同一个 Muse，陪你看片、记得你的口味和进度。记忆只存在这台设备上，不上云。")
+            Text("别家播放器没有他：底栏中间、助手页、陪看画面里是同一个 Muse，陪你看片、记得你的口味和进度。记忆存本机；开了 iCloud 同步（数据与缓存里），会经你自己的 iCloud 在设备间同步。")
                 .font(.footnote).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("不用填 Key 就能用")
@@ -2124,7 +2176,7 @@ struct SettingsView: View {
                 Text("他记得的偏好")
                     .font(.subheadline.bold()).foregroundStyle(Theme.amber)
                 Text(aiMemory.isEmpty
-                     ? "还没有。在助手页说「记住我喜欢科幻」，他就记下；只存在这台设备上。"
+                     ? "还没有。在助手页说「记住我喜欢科幻」，他就记下；存本机，可经 iCloud 同步。"
                      : aiMemory)
                     .font(.footnote).foregroundStyle(.secondary)
                 if !aiMemory.isEmpty {
@@ -2270,7 +2322,7 @@ struct SettingsView: View {
                     urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
                 )
             }
-            Text("收藏与播放历史通过 iCloud 在你的设备间同步；密钥与 PIN 只存在本机。")
+            Text("收藏、播放历史与偏好可通过 iCloud 在你的设备间同步（设置 → 数据与缓存）；订阅、账号、密钥与 PIN 只存在本机。")
                 .font(.footnote).foregroundStyle(.secondary)
             Text("Muse One 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
                 .font(.footnote)

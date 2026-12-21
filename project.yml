@@ -24,6 +24,10 @@ targets:
     platform: iOS
     sources:
       - path: App
+    entitlements:
+      path: Generated/Muse-iOS.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
     info:
       path: Generated/Muse-iOS-Info.plist
       properties:
@@ -61,6 +65,7 @@ targets:
         com.apple.security.network.client: true
         com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-write: true
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
     info:
       path: Generated/Muse-macOS-Info.plist
       properties:
@@ -77,6 +82,10 @@ targets:
     platform: tvOS
     sources:
       - path: App
+    entitlements:
+      path: Generated/Muse-tvOS.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
     info:
       path: Generated/Muse-tvOS-Info.plist
       properties:
