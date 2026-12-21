@@ -279,21 +279,7 @@ struct DiscoverView: View {
     }
 
     private func doubanHot() async throws -> [DiscoverItem] {
-        let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=30&page_start=0"
-        let data = try await APIClient.fetchData(url)
-        struct Response: Decodable {
-            struct Subject: Decodable {
-                var id: String
-                var title: String
-                var cover: String?
-                var rate: String?
-            }
-            var subjects: [Subject]
-        }
-        return try JSONDecoder().decode(Response.self, from: data).subjects.map {
-            DiscoverItem(id: $0.id, title: $0.title, poster: $0.cover,
-                         rating: ($0.rate?.isEmpty == false) ? $0.rate : nil)
-        }
+        try await DiscoverFeed.doubanHot()
     }
 
     private func tmdbTrending() async throws -> [DiscoverItem] {
@@ -335,6 +321,27 @@ struct DiscoverView: View {
     }
 }
 
+
+/// 豆瓣热门（免配置）：发现页与助手推荐共用同一份数据。
+enum DiscoverFeed {
+    static func doubanHot() async throws -> [DiscoverItem] {
+        let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=30&page_start=0"
+        let data = try await APIClient.fetchData(url)
+        struct Response: Decodable {
+            struct Subject: Decodable {
+                var id: String
+                var title: String
+                var cover: String?
+                var rate: String?
+            }
+            var subjects: [Subject]
+        }
+        return try JSONDecoder().decode(Response.self, from: data).subjects.map {
+            DiscoverItem(id: $0.id, title: $0.title, poster: $0.cover,
+                         rating: ($0.rate?.isEmpty == false) ? $0.rate : nil)
+        }
+    }
+}
 
 /// Discover poster with tvOS remote-focus zoom + amber ring.
 /// Focusable on tvOS so the remote can land on it even though
