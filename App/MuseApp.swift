@@ -10,6 +10,7 @@ struct MuseApp: App {
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now
     @State private var showSplash = true
+    @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
 
     init() {
         #if os(iOS) || os(tvOS)
@@ -67,6 +68,13 @@ struct MuseApp: App {
             .preferredColorScheme(
                 appearance == "light" ? .light
                     : appearance == "auto" ? nil : .dark)
+            if !showSplash && !hasSeenOnboarding {
+                // 首次打开（开场动画之后）：新手引导，可跳过；
+                // 设置 → 关于 → 重看新手引导 会把标记清掉再次显示。
+                OnboardingView { hasSeenOnboarding = true }
+                    .transition(.opacity)
+                    .zIndex(9)
+            }
             if showSplash {
                 SplashView()
                     .transition(.opacity)
