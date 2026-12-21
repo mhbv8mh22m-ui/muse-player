@@ -111,6 +111,119 @@ extension View {
 }
 
 
+// MARK: - Droplet press effect （水滴状按键）
+
+/// Water-droplet button feedback: on press the label squashes like a
+/// droplet (wider + flatter, anchored at the bottom), a glossy bead
+/// highlight appears, and elliptical ripples spread out and fade.
+/// On release it springs back with a soft wobble (low damping).
+/// Usage: `.buttonStyle(.droplet)` — drop-in replacement for `.plain`.
+struct DropletButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        DropletPressLabel(isPressed: configuration.isPressed) {
+            configuration.label
+        }
+    }
+}
+
+extension ButtonStyle where Self == DropletButtonStyle {
+    static var droplet: DropletButtonStyle { DropletButtonStyle() }
+}
+
+private struct DropletPressLabel<Label: View>: View {
+    let isPressed: Bool
+    @ViewBuilder let label: () -> Label
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var ripples: [Int] = []
+    @State private var nextRipple = 0
+
+    var body: some View {
+        label()
+            // Droplet squash: spread sideways, flatten, settle down.
+            .scaleEffect(x: isPressed ? 1.07 : 1,
+                         y: isPressed ? 0.90 : 1,
+                         anchor: .bottom)
+            .offset(y: isPressed ? 2 : 0)
+            .brightness(isPressed ? 0.08 : 0)
+            .overlay {
+                GeometryReader { geo in
+                    ZStack {
+                        ForEach(ripples, id: \.self) { _ in
+                            DropletRipple(diameter: rippleDiameter(geo.size))
+                        }
+                        if isPressed {
+                            // Glossy bead highlight on top of the droplet.
+                            Ellipse()
+                                .fill(RadialGradient(
+                                    colors: [.white.opacity(0.55),
+                                             Theme.amber.opacity(0.18),
+                                             .clear],
+                                    center: .center,
+                                    startRadius: 1,
+                                    endRadius: rippleDiameter(geo.size) / 2))
+                                .frame(width: rippleDiameter(geo.size),
+                                       height: rippleDiameter(geo.size) * 0.62)
+                                .blur(radius: 3)
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+                .allowsHitTesting(false)
+            }
+            // Low damping = jelly wobble as the droplet rebounds.
+            .animation(.spring(response: 0.34, dampingFraction: 0.42),
+                       value: isPressed)
+            .onChange(of: isPressed) { _, pressed in
+                guard pressed, !reduceMotion else { return }
+                let id = nextRipple
+                nextRipple += 1
+                ripples.append(id)
+                Task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    ripples.removeAll { $0 == id }
+                }
+            }
+    }
+
+    private func rippleDiameter(_ size: CGSize) -> CGFloat {
+        // Big enough to read as a ripple, capped so wide buttons
+        // (e.g. full-width 立即播放） don't get a giant ring.
+        min(max(size.width * 1.15, 52), 190)
+    }
+}
+
+/// One expanding elliptical ripple ring (plus a delayed echo ring),
+/// like a droplet landing on water.
+private struct DropletRipple: View {
+    let diameter: CGFloat
+    @State private var expanded = false
+
+    var body: some View {
+        ZStack {
+            ring(delay: 0)
+            ring(delay: 0.14)
+        }
+        .onAppear { expanded = true }
+    }
+
+    private func ring(delay: Double) -> some View {
+        Ellipse()
+            .strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.9),
+                                        Theme.amber.opacity(0.85),
+                                        Theme.amberDeep.opacity(0.4)],
+                               startPoint: .topLeading,
+                               endPoint: .bottomTrailing),
+                lineWidth: expanded ? 1 : 3)
+            .frame(width: diameter, height: diameter * 0.62)
+            .scaleEffect(expanded ? 1.45 : 0.35)
+            .opacity(expanded ? 0 : 0.9)
+            .animation(.easeOut(duration: 0.62).delay(delay),
+                       value: expanded)
+    }
+}
+
 private var posterColumns: [GridItem] {
     #if os(tvOS)
     [GridItem(.adaptive(minimum: 200), spacing: 32)]
@@ -526,7 +639,7 @@ struct CatalogView: View {
                                            : AnyShapeStyle(.white.opacity(0.08)),
                     in: Capsule())
         .foregroundStyle(selectedCategory == id ? .black : .primary)
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
     }
 
     private func load(page newPage: Int) async {
@@ -648,7 +761,7 @@ struct DetailView: View {
                                 systemImage: store.isFavorite(item) ? "heart.fill" : "heart"
                             )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.droplet)
                     }
                     Spacer()
                 }
@@ -681,7 +794,7 @@ struct DetailView: View {
                                         in: RoundedRectangle(cornerRadius: 14))
                             .shadow(color: Theme.amber.opacity(0.45), radius: 12)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                     }
 
                     ForEach(item.episodeGroups, id: \.source) { group in
@@ -694,7 +807,7 @@ struct DetailView: View {
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Theme.amber)
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                             LazyVGrid(
                                 columns: [GridItem(.adaptive(
@@ -716,7 +829,7 @@ struct DetailView: View {
                                             watched: store.savedPosition(
                                                 forEpisodeURL: episode.urlString) > 5)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.droplet)
                                 }
                             }
                         }
@@ -786,7 +899,7 @@ struct SearchView: View {
                                     .padding(.horizontal, 14).padding(.vertical, 8)
                                     .background(.ultraThinMaterial, in: Capsule())
                                     .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.droplet)
                                 }
                             }
                         }
@@ -906,7 +1019,7 @@ struct LiveView: View {
                                                 .foregroundStyle(store.isFavoriteChannel(channel)
                                                     ? Theme.amber : .secondary)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.droplet)
                                     }
                                 }
                             }
@@ -1098,7 +1211,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .disabled(disabled)
     }
 
@@ -1320,7 +1433,7 @@ struct SettingsView: View {
                             .overlay(Circle().strokeBorder(
                                 .white, lineWidth: accentColor == name ? 2.5 : 0))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                 }
             }
             HStack {
@@ -1411,7 +1524,7 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
         }
     }
 
@@ -1433,7 +1546,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             Text("Muse 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -1537,7 +1650,7 @@ struct TVStepper: View {
                 Image(systemName: "minus.circle.fill")
                     .font(.title2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .disabled(value <= range.lowerBound)
             ProgressView(value: value - range.lowerBound,
                          total: range.upperBound - range.lowerBound)
@@ -1548,7 +1661,7 @@ struct TVStepper: View {
                 Image(systemName: "plus.circle.fill")
                     .font(.title2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .disabled(value >= range.upperBound)
         }
         .foregroundStyle(Theme.amber)
