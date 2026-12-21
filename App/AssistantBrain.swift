@@ -322,6 +322,9 @@ enum AssistantIntent: Equatable {
     case playback(PlayerCommand)
     case rateStep(Double)                // 快一点/慢一点
     case followUp(AssistantFollowUp)
+    case tonightPick                       // 今晚看这个/今晚看什么
+    case groupPlan(GroupPlanRequest)       // 一句话组局
+    case spoilerQuestion(String)           // 防剧透剧情问答
     case companion(Bool)
     case clearChat
     case greeting, thanks, farewell, whoAreYou, help
@@ -357,6 +360,25 @@ enum AssistantBrain {
             let rest = clean(String(t.dropFirst(prefix.count)))
             if !rest.isEmpty { return .forget(rest) }
         }
+        // 2.0 记忆强化：多推荐/少推荐/最近迷/不太喜欢都记成偏好。
+        for prefix in ["以后多推荐", "多推荐", "以后多推"] where t.hasPrefix(prefix) {
+            let rest = clean(String(t.dropFirst(prefix.count)))
+            if !rest.isEmpty { return .remember("喜欢" + stripFilmSuffix(rest)) }
+        }
+        for prefix in ["以后少推荐", "少推荐", "以后别推", "别再推荐"]
+        where t.hasPrefix(prefix) {
+            let rest = clean(String(t.dropFirst(prefix.count)))
+            if !rest.isEmpty { return .remember("不喜欢" + stripFilmSuffix(rest)) }
+        }
+        for prefix in ["我最近迷", "最近迷", "我最近爱看", "最近爱看", "我偏好"]
+        where t.hasPrefix(prefix) {
+            let rest = clean(String(t.dropFirst(prefix.count)))
+            if !rest.isEmpty { return .remember("喜欢" + stripFilmSuffix(rest)) }
+        }
+        if t.hasPrefix("不太喜欢") {
+            let rest = clean(String(t.dropFirst(4)))
+            if !rest.isEmpty { return .remember("不喜欢" + stripFilmSuffix(rest)) }
+        }
         // 记住偏好：「记住我喜欢科幻」「我不喜欢恐怖片」「别推荐烂片」
         for prefix in ["记住", "记一下", "以后记得", "帮我记"] where t.hasPrefix(prefix) {
             let rest = clean(String(t.dropFirst(prefix.count)))
@@ -388,6 +410,20 @@ enum AssistantBrain {
             .contains(where: t.contains) { return .companion(false) }
         if ["陪我看", "回来陪我", "打开陪看", "陪看模式"]
             .contains(where: t.contains) { return .companion(true) }
+
+        // 2.0：一句话组局（人数/氛围/时长）先于普通推荐。
+        if let plan = GroupPlanRequest.parse(text) {
+            return .groupPlan(plan)
+        }
+        // 2.0：防剧透剧情问答（只讲到当前进度）。
+        if SpoilerGuard.isPlotQuestion(t) {
+            return .spoilerQuestion(text)
+        }
+        // 2.0：今晚一键挑片。
+        if ["今晚看这个", "今晚看什么", "今晚安排", "今晚挑一部",
+            "今晚来一部"].contains(where: t.contains) {
+            return .tonightPick
+        }
 
         // 播放控制
         if let action = playbackAction(in: t, isPlayingNow: isPlayingNow) {
@@ -626,6 +662,15 @@ enum AssistantBrain {
             value = String(value.dropFirst())
         }
         if value.hasPrefix("我") { value = String(value.dropFirst()) }
+        for prefix in ["以后多推荐", "多推荐"] where value.hasPrefix(prefix) {
+            return "喜欢" + stripFilmSuffix(
+                clean(String(value.dropFirst(prefix.count))))
+        }
+        for prefix in ["以后少推荐", "少推荐", "以后别推"]
+        where value.hasPrefix(prefix) {
+            return "不喜欢" + stripFilmSuffix(
+                clean(String(value.dropFirst(prefix.count))))
+        }
         return value
     }
 }
@@ -725,7 +770,8 @@ enum AssistantRecommender {
                      memoryRaw: String,
                      watchedTitles: Set<String>,
                      favoriteTitles: Set<String>,
-                     seed: Int) -> [AssistantPick] {
+                     seed: Int,
+                     tasteGenres: [String] = []) -> [AssistantPick] {
         let likes = AssistantMemory.likes(memoryRaw)
         let dislikes = AssistantMemory.dislikes(memoryRaw)
         var picks: [AssistantPick] = []
@@ -749,9 +795,20 @@ enum AssistantRecommender {
                     reasons.append("简介里有你想要的那个劲儿")
                 }
             }
+            // 记忆强化：每条命中的显式偏好都算分并引用（最多两条理由）。
+            var likeHits = 0
             for like in likes where haystack.contains(like) {
                 score += 2.5
-                reasons.append("你说过喜欢\(like)，我记着呢")
+                likeHits += 1
+                if likeHits <= 2 {
+                    reasons.append("你说过喜欢\(like)，我记着呢")
+                }
+            }
+            // 推断口味：收藏/历史里常出现的类型也加分并如实说明。
+            for genre in tasteGenres
+            where (item.typeName ?? "").contains(genre) {
+                score += 1.8
+                reasons.append("你的收藏和历史里\(genre)不少")
                 break
             }
             if favoriteTitles.contains(item.title) {
@@ -890,6 +947,9 @@ enum AssistantPhrases {
         · 整理片单：「我的收藏」「收藏这个」「把繁花移出收藏」
         · 播放控制：「暂停」「快进30秒」「1.5倍速」「下一集」
         · 追问刚聊的片：「这个怎么样」「换一个」「就看这个」
+        · 今晚一键挑：「今晚看什么」我结合你的偏好直接定一部
+        · 一句话组局：「四个人朋友聚会，两个小时，想笑一下」
+        · 防剧透聊剧情：「前情回顾」只讲你看到的集数，后面绝不剧透
         """
         text += hasKey
             ? "\n你已经填了大模型 Key，开放式闲聊、聊剧情我也能陪你聊。"
@@ -906,6 +966,7 @@ enum AssistantPhrases {
         "片单整理：口语增删查收藏与观看历史",
         "播放控制：暂停、快进、倍速、下一集，说一句就行",
         "语音输入与语音回复（电视除外）",
+        "今晚一键挑片、一句话组局、防剧透剧情问答（只讲到当前进度）",
     ]
     static let keyAbilities = "开放式大模型闲聊、深入聊剧情：需在下方填你自己的 OpenAI 兼容接口 Key（只存本机）。不填 Key，上面这些本地能力照常可用。"
 }
