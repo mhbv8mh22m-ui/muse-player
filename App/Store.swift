@@ -8,6 +8,7 @@ final class Store: ObservableObject {
     @Published var favoriteChannels: [LiveChannel] = [] { didSet { save(favoriteChannels, key: "favoriteChannels") } }
     @Published var history: [HistoryEntry] = [] { didSet { save(history, key: "history") } }
     @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
+    @Published var mediaServers: [MediaServerRecord] = [] { didSet { save(mediaServers, key: "mediaServers") } }
     @Published var epgPrograms: [EPGProgram] = []
 
     private var loading = true
@@ -19,6 +20,7 @@ final class Store: ObservableObject {
         favoriteChannels = load([LiveChannel].self, key: "favoriteChannels") ?? []
         history = load([HistoryEntry].self, key: "history") ?? []
         drives = load([DriveRecord].self, key: "drives") ?? []
+        mediaServers = load([MediaServerRecord].self, key: "mediaServers") ?? []
         loading = false
     }
 
