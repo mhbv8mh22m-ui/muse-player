@@ -7,8 +7,8 @@ final class Store: ObservableObject {
     @Published var favorites: [VodItem] = [] { didSet { save(favorites, key: "favorites") } }
     @Published var favoriteChannels: [LiveChannel] = [] { didSet { save(favoriteChannels, key: "favoriteChannels") } }
     @Published var history: [HistoryEntry] = [] { didSet { save(history, key: "history") } }
-    @Published var drives: [DriveRecord] = []
-    @Published var epgPrograms: [EPGProgram] = [] { didSet { save(drives, key: "drives") } }
+    @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
+    @Published var epgPrograms: [EPGProgram] = []
 
     private var loading = true
 
