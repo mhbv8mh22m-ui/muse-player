@@ -13,10 +13,7 @@ struct VLCPlayerView: UIViewRepresentable {
     var preferredAudioLanguage: String = "default"
     var onEnded: (() -> Void)?
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onEnded: onEnded,
-                    preferredAudioLanguage: preferredAudioLanguage)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(onEnded: onEnded) }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -43,7 +40,6 @@ struct VLCPlayerView: UIViewRepresentable {
 
     func updateUIView(_ view: UIView, context: Context) {
         context.coordinator.player?.rate = Float(rate)
-        context.coordinator.selectPreferredAudioTrackIfNeeded()
     }
 
     /// libvlc 偏好音轨语言代码（逗号分隔，按优先级）。
@@ -66,44 +62,12 @@ struct VLCPlayerView: UIViewRepresentable {
     final class Coordinator: NSObject, VLCMediaPlayerDelegate {
         var player: VLCMediaPlayer?
         let onEnded: (() -> Void)?
-        let preferredAudioLanguage: String
-        private var didSelectPreferredAudio = false
-
-        init(onEnded: (() -> Void)?, preferredAudioLanguage: String) {
-            self.onEnded = onEnded
-            self.preferredAudioLanguage = preferredAudioLanguage
-        }
+        init(onEnded: (() -> Void)?) { self.onEnded = onEnded }
 
         func mediaPlayerStateChanged(_ aNotification: Notification) {
             if player?.state == .stopped {
                 onEnded?()
             }
-            selectPreferredAudioTrackIfNeeded()
-        }
-
-        /// 音轨加载出来后，按首选语言关键词选一次；
-        /// 媒体选项已带语言偏好，这里是名称匹配的兜底。
-        func selectPreferredAudioTrackIfNeeded() {
-            guard !didSelectPreferredAudio,
-                  preferredAudioLanguage != "default",
-                  let player else { return }
-            let names = (player.audioTrackNames as? [String]) ?? []
-            let indexes = (player.audioTrackIndexes as? [NSNumber]) ?? []
-            guard names.count > 1, names.count == indexes.count else {
-                return
-            }
-            let keywords = AVPlaybackPreferences.audioNameKeywords(
-                for: preferredAudioLanguage)
-            guard let match = names.firstIndex(where: { name in
-                keywords.contains {
-                    name.localizedCaseInsensitiveContains($0)
-                }
-            }) else {
-                didSelectPreferredAudio = true
-                return
-            }
-            player.currentAudioTrackIndex = indexes[match].int32Value
-            didSelectPreferredAudio = true
         }
     }
 }
