@@ -271,3 +271,175 @@ extension MuseTests {
         XCTAssertEqual(Onboarding.pages.last?.title, "准备好了")
     }
 }
+
+extension MuseTests {
+    // MARK: 内置助手本地意图解析（无 Key）
+
+    func testAssistantIntentSearchAndPlay() {
+        XCTAssertEqual(AssistantBrain.parse("搜一下流浪地球"), .search("流浪地球"))
+        XCTAssertEqual(AssistantBrain.parse("找找《繁花》"), .search("繁花"))
+        XCTAssertEqual(AssistantBrain.parse("我想看流浪地球"), .search("流浪地球"))
+        XCTAssertEqual(AssistantBrain.parse("播放繁花"), .playSearch("繁花"))
+        XCTAssertEqual(AssistantBrain.parse("流浪地球好看吗"), .search("流浪地球"))
+        XCTAssertEqual(AssistantBrain.parse("有没有庆余年"), .search("庆余年"))
+    }
+
+    func testAssistantIntentRecommendMoodAndGenre() {
+        XCTAssertEqual(AssistantBrain.parse("想哭一场"),
+                       .recommend(mood: .tearjerker, genre: nil))
+        XCTAssertEqual(AssistantBrain.parse("想笑一下"),
+                       .recommend(mood: .laugh, genre: nil))
+        XCTAssertEqual(AssistantBrain.parse("深夜看点安静的"),
+                       .recommend(mood: .lateNight, genre: nil))
+        XCTAssertEqual(AssistantBrain.parse("推荐一部科幻"),
+                       .recommend(mood: nil, genre: "科幻"))
+        XCTAssertEqual(AssistantBrain.parse("想看喜剧"),
+                       .recommend(mood: nil, genre: "喜剧"))
+        XCTAssertEqual(AssistantBrain.parse("心情不好"),
+                       .recommend(mood: .relax, genre: nil))
+        XCTAssertEqual(AssistantBrain.parse("推荐点什么"),
+                       .recommend(mood: nil, genre: nil))
+        XCTAssertEqual(AssistantBrain.parse("有什么热门"), .hot)
+        XCTAssertEqual(AssistantBrain.parse("继续看上次的"), .continueWatching)
+    }
+
+    func testAssistantIntentMemoryAndFavorites() {
+        XCTAssertEqual(AssistantBrain.parse("记住我喜欢科幻"), .remember("喜欢科幻"))
+        XCTAssertEqual(AssistantBrain.parse("我不喜欢恐怖片"), .remember("不喜欢恐怖"))
+        XCTAssertEqual(AssistantBrain.parse("别推荐烂片"), .remember("不喜欢烂片"))
+        XCTAssertEqual(AssistantBrain.parse("忘掉偏好"), .forgetAll)
+        XCTAssertEqual(AssistantBrain.parse("忘掉科幻"), .forget("科幻"))
+        XCTAssertEqual(AssistantBrain.parse("你记得我什么"), .recallMemory)
+        XCTAssertEqual(AssistantBrain.parse("我的收藏"), .listFavorites)
+        XCTAssertEqual(AssistantBrain.parse("收藏流浪地球"), .addFavorite("流浪地球"))
+        XCTAssertEqual(AssistantBrain.parse("加入收藏"), .addFavorite(nil))
+        XCTAssertEqual(AssistantBrain.parse("把繁花移出收藏"), .removeFavorite("繁花"))
+        XCTAssertEqual(AssistantBrain.parse("取消收藏繁花"), .removeFavorite("繁花"))
+        XCTAssertEqual(AssistantBrain.parse("最近看过什么"), .listHistory)
+        XCTAssertEqual(AssistantBrain.parse("清空历史"), .clearHistory)
+    }
+
+    func testAssistantIntentPlaybackControl() {
+        XCTAssertEqual(AssistantBrain.parse("暂停"), .playback(.pause))
+        XCTAssertEqual(AssistantBrain.parse("下一集"), .playback(.nextEpisode))
+        XCTAssertEqual(AssistantBrain.parse("上一集"), .playback(.previousEpisode))
+        XCTAssertEqual(AssistantBrain.parse("快进30秒"), .playback(.seek(30)))
+        XCTAssertEqual(AssistantBrain.parse("快退一分钟"), .playback(.seek(-60)))
+        XCTAssertEqual(AssistantBrain.parse("快进"), .playback(.seek(10)))
+        XCTAssertEqual(AssistantBrain.parse("1.5倍速"), .playback(.rate(1.5)))
+        XCTAssertEqual(AssistantBrain.parse("两倍速"), .playback(.rate(2.0)))
+        XCTAssertEqual(AssistantBrain.parse("正常速度"), .playback(.rate(1.0)))
+        XCTAssertEqual(AssistantBrain.parse("快一点"), .rateStep(0.25))
+        XCTAssertEqual(AssistantBrain.parse("静音"), .playback(.mute(true)))
+        XCTAssertEqual(AssistantBrain.parse("打开字幕"), .playback(.openSubtitles))
+        XCTAssertEqual(AssistantBrain.parse("换音轨"), .playback(.openAudioTracks))
+        // 「继续」看上下文：播放中=恢复播放，没播=续播上次。
+        XCTAssertEqual(AssistantBrain.parse("继续", isPlayingNow: true),
+                       .playback(.resume))
+        XCTAssertEqual(AssistantBrain.parse("继续", isPlayingNow: false),
+                       .continueWatching)
+    }
+
+    func testAssistantIntentFollowUpNeedsContext() {
+        XCTAssertEqual(AssistantBrain.parse("这个怎么样", hasContext: true),
+                       .followUp(.describe))
+        XCTAssertEqual(AssistantBrain.parse("换一个", hasContext: true),
+                       .followUp(.another))
+        XCTAssertEqual(AssistantBrain.parse("就看这个", hasContext: true),
+                       .followUp(.playThis))
+        XCTAssertEqual(AssistantBrain.parse("收藏这个", hasContext: true),
+                       .followUp(.favoriteThis))
+        // 没有上下文时不瞎猜指代。
+        XCTAssertEqual(AssistantBrain.parse("这个怎么样", hasContext: false),
+                       .unknown)
+        XCTAssertEqual(AssistantBrain.parse("退出陪看"), .companion(false))
+        XCTAssertEqual(AssistantBrain.parse("陪我看"), .companion(true))
+        XCTAssertEqual(AssistantBrain.parse("你能做什么"), .help)
+        XCTAssertEqual(AssistantBrain.parse("你是谁"), .whoAreYou)
+        XCTAssertEqual(AssistantBrain.parse("随便聊聊量子力学吧"), .unknown)
+    }
+
+    func testAssistantMemoryAddForgetAndTaste() {
+        var memory = AssistantMemory.adding("喜欢科幻", to: "")
+        memory = AssistantMemory.adding("不喜欢恐怖", to: memory)
+        XCTAssertEqual(AssistantMemory.likes(memory), ["科幻"])
+        XCTAssertEqual(AssistantMemory.dislikes(memory), ["恐怖"])
+        // 同主题新说法覆盖旧的。
+        memory = AssistantMemory.adding("不喜欢科幻", to: memory)
+        XCTAssertEqual(AssistantMemory.likes(memory), [])
+        XCTAssertTrue(AssistantMemory.dislikes(memory).contains("科幻"))
+        let forgotten = AssistantMemory.forgetting("科幻", from: memory)
+        XCTAssertEqual(forgotten.removed, 1)
+        XCTAssertFalse(forgotten.raw.contains("科幻"))
+
+        var fav = VodItem(siteKey: "a", siteName: "源", vodId: "1", title: "甲")
+        fav.typeName = "科幻/动作"
+        var fav2 = VodItem(siteKey: "a", siteName: "源", vodId: "2", title: "乙")
+        fav2.typeName = "科幻"
+        let taste = AssistantMemory.tasteProfile(
+            favorites: [fav, fav2], history: [])
+        XCTAssertEqual(taste.first?.genre, "科幻")
+    }
+
+    func testAssistantRecommenderHonestRanking() {
+        func item(_ title: String, _ type: String, score: String? = nil)
+            -> VodItem {
+            var value = VodItem(siteKey: "a", siteName: "源",
+                                vodId: title, title: title)
+            value.typeName = type
+            value.score = score
+            return value
+        }
+        let candidates = [item("喜剧片", "喜剧", score: "8.0"),
+                          item("恐怖片", "恐怖", score: "9.0"),
+                          item("科幻片", "科幻", score: "8.5")]
+        // 想笑 + 不喜欢恐怖：喜剧居首，恐怖被排除。
+        let ranked = AssistantRecommender.rank(
+            candidates: candidates, mood: .laugh, genre: nil,
+            memoryRaw: "喜欢科幻；不喜欢恐怖",
+            watchedTitles: [], favoriteTitles: [], seed: 1)
+        XCTAssertEqual(ranked.first?.item.title, "喜剧片")
+        XCTAssertFalse(ranked.contains { $0.item.title == "恐怖片" })
+        XCTAssertTrue(ranked.first?.reasons.isEmpty == false)
+        // 看过的降权，不重复推。
+        let rewatch = AssistantRecommender.rank(
+            candidates: candidates, mood: nil, genre: "科幻",
+            memoryRaw: "", watchedTitles: ["科幻片"],
+            favoriteTitles: [], seed: 1)
+        XCTAssertNotEqual(rewatch.first?.item.title, "科幻片")
+        // 介绍只用元数据，没简介不编剧情。
+        let text = AssistantRecommender.describe(candidates[0],
+                                                 isFavorite: false)
+        XCTAssertTrue(text.contains("喜剧片"))
+        XCTAssertTrue(text.contains("不编剧情"))
+    }
+
+    func testCompanionEmotionAndGreeting() {
+        XCTAssertEqual(MuseEmotion.companion(progress: 0.05,
+                                             isPlaying: true, hour: 20),
+                       .excited)
+        XCTAssertEqual(MuseEmotion.companion(progress: 0.6,
+                                             isPlaying: true, hour: 20),
+                       .tense)
+        XCTAssertEqual(MuseEmotion.companion(progress: 0.95,
+                                             isPlaying: true, hour: 20),
+                       .reluctant)
+        XCTAssertEqual(MuseEmotion.companion(progress: 0.5,
+                                             isPlaying: false, hour: 20),
+                       .waiting)
+        XCTAssertEqual(MuseEmotion.companion(progress: 0.5,
+                                             isPlaying: true, hour: 23),
+                       .sleepy)
+        // 情绪与形象联动：紧张=工作，兴奋=玩耍，等待=发呆。
+        XCTAssertEqual(MuseEmotion.tense.mood, .working)
+        XCTAssertEqual(MuseEmotion.excited.mood, .playing)
+        XCTAssertEqual(MuseEmotion.waiting.mood, .idle)
+        let greeting = AssistantPhrases.greeting(
+            hour: 20, lastTitle: "繁花", lastEpisode: "第3集", seed: 1)
+        XCTAssertTrue(greeting.contains("刘杰"))
+        XCTAssertTrue(greeting.contains("繁花"))
+        let late = AssistantPhrases.greeting(
+            hour: 1, lastTitle: nil, lastEpisode: nil, seed: 1)
+        XCTAssertTrue(late.contains("休息") || late.contains("睡"))
+    }
+}
