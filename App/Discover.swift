@@ -19,6 +19,15 @@ struct DiscoverView: View {
     @AppStorage("discoverLayout") private var layout = "grid3"
     @AppStorage("discoverSort") private var sort = "hot"
     @State private var heroIndex = 0
+    @State private var posterPage = 0
+
+    /// Large-poster wall pages: 4 posters (2 x 2) per page,
+    /// matching the web demo's paging poster wall.
+    private var posterPages: [[DiscoverItem]] {
+        stride(from: 0, to: sortedItems.count, by: 4).map {
+            Array(sortedItems[$0..<min($0 + 4, sortedItems.count)])
+        }
+    }
 
     private var sortedItems: [DiscoverItem] {
         switch sort {
@@ -134,7 +143,9 @@ struct DiscoverView: View {
                             .frame(height: 420)
                         }
                       }
-                      if layout == "list" {
+                      if layout == "grid2" && !sortedItems.isEmpty {
+                        pagedPosterWall
+                      } else if layout == "list" {
                         LazyVStack(spacing: 12) {
                             ForEach(sortedItems) { item in
                                 HStack(spacing: 12) {
@@ -171,7 +182,83 @@ struct DiscoverView: View {
             }
             .cinemaBackground()
             .navigationTitle("发现")
+            .onChange(of: layout) { _, _ in posterPage = 0 }
+            .onChange(of: source) { _, _ in posterPage = 0 }
+            .onChange(of: sort) { _, _ in posterPage = 0 }
+            .onChange(of: items.count) { _, _ in posterPage = 0 }
             .task(id: source) { await load() }
+        }
+    }
+
+    /// Large-poster wall as pages: swipe, tap prev/next, or tap a dot.
+    @ViewBuilder
+    private var pagedPosterWall: some View {
+        VStack(spacing: 10) {
+            TabView(selection: $posterPage) {
+                ForEach(Array(posterPages.enumerated()),
+                        id: \.offset) { pageIndex, pageItems in
+                    LazyVGrid(columns: columns, spacing: 20) {
+                        ForEach(pageItems) { item in
+                            DiscoverCard(item: item)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .top)
+                    .tag(pageIndex)
+                }
+            }
+            #if os(macOS)
+            .tabViewStyle(.automatic)
+            #else
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            #endif
+            .frame(height: 470)
+
+            HStack(spacing: 14) {
+                Button {
+                    withAnimation { posterPage = max(0, posterPage - 1) }
+                } label: {
+                    Label("上一页", systemImage: "chevron.left")
+                        .font(.caption.bold())
+                }
+                .disabled(posterPage <= 0)
+                .opacity(posterPage <= 0 ? 0.35 : 1)
+
+                HStack(spacing: 6) {
+                    ForEach(0..<max(posterPages.count, 1), id: \.self) { index in
+                        Button {
+                            withAnimation { posterPage = index }
+                        } label: {
+                            Circle()
+                                .fill(index == posterPage
+                                      ? Theme.amber
+                                      : Color.white.opacity(0.3))
+                                .frame(width: 7, height: 7)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Text("第 \(min(posterPage + 1, max(posterPages.count, 1))) / \(max(posterPages.count, 1)) 页 · 共 \(sortedItems.count) 部")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Button {
+                    withAnimation {
+                        posterPage = min(max(posterPages.count - 1, 0),
+                                         posterPage + 1)
+                    }
+                } label: {
+                    Label("下一页", systemImage: "chevron.right")
+                        .font(.caption.bold())
+                }
+                .disabled(posterPage >= posterPages.count - 1)
+                .opacity(posterPage >= posterPages.count - 1 ? 0.35 : 1)
+            }
+            .foregroundStyle(Theme.amber)
+            .padding(.bottom)
         }
     }
 
