@@ -1113,6 +1113,11 @@ struct SettingsView: View {
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("tmdbKey") private var tmdbKey = ""
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
+    @AppStorage(CachePreferences.wifiOnlyKey) private var wifiOnlyCache = true
+    @ObservedObject private var network = NetworkMonitor.shared
+    @State private var cacheSizeText = "计算中…"
+    @State private var clearingCache = false
+    @State private var confirmingClearCache = false
 
     var body: some View {
         NavigationStack {
@@ -1563,7 +1568,7 @@ struct SettingsView: View {
     }
 
     private var downloadCard: some View {
-        card("下载") {
+        card("下载与缓存") {
             NavigationLink {
                 DownloadsView()
             } label: {
@@ -1577,7 +1582,60 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(.droplet)
+            Toggle(isOn: $wifiOnlyCache) {
+                Label("仅 Wi-Fi 下缓存", systemImage: "wifi")
+            }
+            .tint(Theme.amber)
+            Text(wifiOnlyCache
+                 ? "下载和缓存只在 Wi-Fi（或有线网络）下进行，不走蜂窝流量。当前网络：\(network.statusText)。"
+                 : "下载和缓存可使用蜂窝流量。当前网络：\(network.statusText)。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack {
+                Label("缓存大小", systemImage: "internaldrive")
+                Spacer()
+                Text(cacheSizeText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Button(role: .destructive) {
+                confirmingClearCache = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "trash")
+                    Text(clearingCache ? "清除中…" : "清除缓存")
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(.droplet)
+            .disabled(clearingCache)
+            Text("清除图片、临时文件等缓存，不影响下载、收藏、播放历史和设置。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
+        .task { await refreshCacheSize() }
+        .confirmationDialog("清除全部缓存？", isPresented: $confirmingClearCache,
+                            titleVisibility: .visible) {
+            Button("清除缓存", role: .destructive) {
+                Task {
+                    clearingCache = true
+                    await CacheManager.clearCache()
+                    await refreshCacheSize()
+                    clearingCache = false
+                    message = "缓存已清除。"
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("当前缓存约 \(cacheSizeText)，清除后图片会重新加载。")
+        }
+    }
+
+    private func refreshCacheSize() async {
+        let size = await CacheManager.cacheSize()
+        cacheSizeText = CacheManager.formattedSize(size)
     }
 
     private var historyCard: some View {
