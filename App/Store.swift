@@ -201,6 +201,14 @@ final class Store: ObservableObject {
         history.first { $0.episodeURL == url }?.positionSeconds ?? 0
     }
 
+    func removeHistory(_ entry: HistoryEntry) {
+        history.removeAll { $0.episodeURL == entry.episodeURL }
+    }
+
+    func clearHistory() {
+        history = []
+    }
+
     // MARK: Persistence (UserDefaults; swap for iCloud KV later)
 
     private func save<T: Encodable>(_ value: T, key: String) {
