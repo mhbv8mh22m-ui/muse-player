@@ -2,16 +2,31 @@ import Foundation
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var subscriptions: [SubscriptionRecord] = [] { didSet { save(subscriptions, key: "subscriptions") } }
-    @Published var playlists: [PlaylistRecord] = [] { didSet { save(playlists, key: "playlists") } }
+    @Published var subscriptions: [SubscriptionRecord] = [] {
+        didSet { save(subscriptions, key: "subscriptions"); rebuildSiteCache() }
+    }
+    @Published var playlists: [PlaylistRecord] = [] {
+        didSet { save(playlists, key: "playlists"); rebuildChannelCache() }
+    }
     @Published var favorites: [VodItem] = [] { didSet { save(favorites, key: "favorites") } }
     @Published var favoriteChannels: [LiveChannel] = [] { didSet { save(favoriteChannels, key: "favoriteChannels") } }
-    @Published var history: [HistoryEntry] = [] { didSet { save(history, key: "history") } }
+    /// 历史落盘节流：播放中每 5 秒记进度，旧版每次都全量
+    /// JSON 编码+写盘+iCloud 推送；现合并为最多 20 秒一次，
+    /// 切后台/暂停时 flushPendingSaves() 立即落盘不丢进度。
+    @Published var history: [HistoryEntry] = [] {
+        didSet { scheduleHistorySave() }
+    }
     @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
     @Published var mediaServers: [MediaServerRecord] = [] { didSet { save(mediaServers, key: "mediaServers") } }
     @Published var epgPrograms: [EPGProgram] = []
 
     private var loading = true
+    private var cachedSites: [Site] = []
+    private var cachedSupported: [Site] = []
+    private var cachedChannels: [LiveChannel] = []
+    private var historySaveTask: Task<Void, Never>?
+    private var pendingProgress: HistoryEntry?
+    private var lastProgressPublish = Date.distantPast
 
     init() {
         subscriptions = load([SubscriptionRecord].self, key: "subscriptions") ?? []
@@ -22,6 +37,8 @@ final class Store: ObservableObject {
         drives = load([DriveRecord].self, key: "drives") ?? []
         mediaServers = load([MediaServerRecord].self, key: "mediaServers") ?? []
         loading = false
+        rebuildSiteCache()
+        rebuildChannelCache()
         // iCloud 外部变更（另一台设备改了收藏/历史）时热更新。
         NotificationCenter.default.addObserver(
             forName: CloudSyncManager.storeChangedNotification,
@@ -56,15 +73,21 @@ final class Store: ObservableObject {
         }
     }
 
-    var allSites: [Site] {
+    // 视图每帧都读这三个：缓存好，订阅/列表变了才重算，
+    // 不再每次 flatMap+去重全表（源多时滚动明显掉帧）。
+    var allSites: [Site] { cachedSites }
+    var supportedSites: [Site] { cachedSupported }
+    var allChannels: [LiveChannel] { cachedChannels }
+
+    private func rebuildSiteCache() {
         var seen = Set<String>()
-        return subscriptions.flatMap(\.sites).filter { seen.insert($0.key).inserted }
+        cachedSites = subscriptions.flatMap(\.sites)
+            .filter { seen.insert($0.key).inserted }
+        cachedSupported = cachedSites.filter(\.isSupported)
     }
 
-    var supportedSites: [Site] { allSites.filter(\.isSupported) }
-
-    var allChannels: [LiveChannel] {
-        playlists.flatMap(\.channels)
+    private func rebuildChannelCache() {
+        cachedChannels = playlists.flatMap(\.channels)
     }
 
     func site(forKey key: String) -> Site? {
@@ -223,16 +246,50 @@ final class Store: ObservableObject {
             episodeURL: episode.urlString,
             positionSeconds: position, updatedAt: Date()
         )
-        history.removeAll { $0.episodeURL == episode.urlString }
+        pendingProgress = entry
+        // 同一集连续记进度时，30 秒才刷新一次已发布的历史，
+        // 避免播放中每 5 秒触发全应用视图重排；换集立即刷新。
+        let isNewEpisode = history.first?.episodeURL != episode.urlString
+        guard isNewEpisode
+            || Date().timeIntervalSince(lastProgressPublish) >= 30
+        else { return }
+        publishPendingProgress()
+    }
+
+    private func publishPendingProgress() {
+        guard let entry = pendingProgress else { return }
+        lastProgressPublish = Date()
+        history.removeAll { $0.episodeURL == entry.episodeURL }
         history.insert(entry, at: 0)
         if history.count > 100 { history = Array(history.prefix(100)) }
         let shared = UserDefaults(suiteName: "group.com.liujie.muse")
-        shared?.set(item.title, forKey: "widgetTitle")
-        shared?.set(episode.title, forKey: "widgetEpisode")
+        shared?.set(entry.item.title, forKey: "widgetTitle")
+        shared?.set(entry.episodeTitle, forKey: "widgetEpisode")
+    }
+
+    private func scheduleHistorySave() {
+        guard !loading else { return }
+        historySaveTask?.cancel()
+        historySaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self else { return }
+            self.save(self.history, key: "history")
+        }
+    }
+
+    /// 切后台/退出播放时调用：待记进度与待落盘历史立即写。
+    func flushPendingSaves() {
+        publishPendingProgress()
+        historySaveTask?.cancel()
+        historySaveTask = nil
+        if !loading { save(history, key: "history") }
     }
 
     func savedPosition(forEpisodeURL url: String) -> Double {
-        history.first { $0.episodeURL == url }?.positionSeconds ?? 0
+        if let pending = pendingProgress, pending.episodeURL == url {
+            return pending.positionSeconds
+        }
+        return history.first { $0.episodeURL == url }?.positionSeconds ?? 0
     }
 
     func removeHistory(_ entry: HistoryEntry) {

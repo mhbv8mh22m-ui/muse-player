@@ -110,7 +110,7 @@ struct DiscoverView: View {
                                 ForEach(Array(sortedItems.prefix(8).enumerated()),
                                         id: \.offset) { index, item in
                                     ZStack(alignment: .bottom) {
-                                        AsyncImage(url: URL(string: item.poster ?? "")) { image in
+                                        CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                             image.resizable().scaledToFill()
                                         } placeholder: { Theme.amberGradient }
                                         .frame(height: 500)
@@ -158,7 +158,7 @@ struct DiscoverView: View {
                             ForEach(Array(sortedItems.enumerated()),
                                     id: \.element.id) { index, item in
                                 HStack(spacing: 12) {
-                                    AsyncImage(url: URL(string: item.poster ?? "")) { image in
+                                    CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                         image.resizable().scaledToFill()
                                     } placeholder: { Theme.amberGradient }
                                     .frame(width: 84, height: 120)
@@ -444,7 +444,7 @@ struct DiscoverCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: URL(string: item.poster ?? "")) { image in
+            CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                 image.resizable().aspectRatio(2 / 3, contentMode: .fill)
             } placeholder: {
                 Theme.amberGradient

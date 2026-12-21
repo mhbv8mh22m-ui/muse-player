@@ -33,7 +33,7 @@ enum OpenSubtitlesClient {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await SharedHTTP.session.data(for: req)
         if let http = response as? HTTPURLResponse,
            !(200..<300).contains(http.statusCode) {
             throw PlayerError.message(

@@ -551,30 +551,12 @@ struct AIChatView: View {
     // MARK: 本地技能实现
 
     private func searchSources(_ keyword: String) async -> [VodItem] {
-        var found: [VodItem] = []
-        await withTaskGroup(of: [VodItem].self) { group in
-            for site in store.supportedSites where site.searchable != 0 {
-                group.addTask {
-                    (try? await APIClient.search(site: site,
-                                                 keyword: keyword)) ?? []
-                }
-            }
-            for await batch in group { found += batch }
-        }
-        // 精确片名优先；同名最多留两个源，不刷屏。
-        let sorted = found.sorted { a, b in
-            func rank(_ item: VodItem) -> Int {
-                if item.title == keyword { return 0 }
-                if item.title.contains(keyword) { return 1 }
-                return 2
-            }
-            return rank(a) < rank(b)
-        }
-        var perTitle: [String: Int] = [:]
-        return sorted.filter { item in
-            perTitle[item.title, default: 0] += 1
-            return perTitle[item.title, default: 0] <= 2
-        }
+        // 助手要快：限流并发、7 秒截止、精确命中 2 个就早退，
+        // 不等最慢的源拖住整句回复。
+        let found = await SearchEngine.search(
+            sites: store.supportedSites, keyword: keyword,
+            deadlineSeconds: 7, earlyExactCount: 2)
+        return SearchEngine.ranked(found, keyword: keyword)
     }
 
     private func searchAndReply(_ title: String, play: Bool) async {
@@ -1150,6 +1132,10 @@ struct AIChatView: View {
                     }
                     var choices: [Choice]
                 }
+                // 流式增量先攒批再刷界面：逐 token 改 @State 会
+                // 让整页每秒重排几十次，攒到 24 字/80ms 一刷。
+                var pending = ""
+                var lastFlush = Date()
                 for try await line in bytes.lines {
                     try Task.checkCancellation()
                     guard line.hasPrefix("data:"),
@@ -1160,11 +1146,18 @@ struct AIChatView: View {
                               Chunk.self, from: data),
                           let piece = chunk.choices.first?.delta.content
                     else { continue }
-                    if messages[index].text.isEmpty {
+                    if messages[index].text.isEmpty && pending.isEmpty {
                         presence.chatSpeaking()
                     }
-                    messages[index].text += piece
+                    pending += piece
+                    if pending.count >= 24
+                        || Date().timeIntervalSince(lastFlush) > 0.08 {
+                        messages[index].text += pending
+                        pending = ""
+                        lastFlush = Date()
+                    }
                 }
+                if !pending.isEmpty { messages[index].text += pending }
                 if messages[index].text.isEmpty {
                     messages[index].text = "我没想好怎么回答，换个问法试试？"
                 }
@@ -1217,7 +1210,7 @@ private struct HotPickCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: URL(string: pick.poster ?? "")) { image in
+            CachedPosterImage(url: URL(string: pick.poster ?? "")) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Theme.amberGradient

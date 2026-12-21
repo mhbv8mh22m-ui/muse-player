@@ -98,7 +98,8 @@ enum CacheManager {
     /// One-tap clear: HTTP/image cache, Caches + tmp contents, web-view
     /// data and in-memory plugin script/session caches.
     static func clearCache() async {
-        URLCache.shared.removeAllCachedResponses()
+        SharedHTTP.cache.removeAllCachedResponses()
+        PosterImageLoader.clearMemoryCache()
         PluginEngine.clearCaches()
         await Task.detached(priority: .utility) {
             let fm = FileManager.default

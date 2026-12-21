@@ -73,16 +73,17 @@ enum PosterPalette {
         if let cached = await Cache.shared.get(urlString) { return cached }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
+        request.cachePolicy = .returnCacheDataElseLoad
+        guard let (data, _) = try? await SharedHTTP.session.data(for: request),
               let rgb = dominantColor(in: data) else { return nil }
         await Cache.shared.set(urlString, rgb)
         return rgb
     }
 
     static func dominantColor(in data: Data) -> PosterRGB? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { return nil }
+        // 只解 48px 缩略图取色，不全尺寸解码整张海报。
+        guard let image = PosterImageLoader.downsample(
+            data: data, maxPixel: 48) else { return nil }
         let side = 24
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -403,17 +404,36 @@ struct PlaybackKernelDecision: Equatable {
 
 enum SmartKernel {
     static let vlcExtensions = ["mkv", "avi", "rmvb", "rm", "flv", "wmv",
-                                "vob", "mpg", "mpeg", "3gp", "f4v", "ts"]
+                                "vob", "mpg", "mpeg", "3gp", "f4v", "ts",
+                                "webm", "ogv", "asf", "divx", "m2ts",
+                                "mts", "iso", "wma", "flac", "ogg",
+                                "opus", "mka", "tp", "trp"]
     static let systemExtensions = ["m3u8", "mp4", "mov", "m4v", "mp3",
                                    "aac", "m4a"]
 
     static func pathExtension(of urlString: String) -> String {
         let lower = urlString.lowercased()
         let path = lower.split(separator: "?").first.map(String.init) ?? lower
-        guard let dot = path.lastIndex(of: ".") else { return "" }
-        let ext = String(path[path.index(after: dot)...])
-        return ext.count <= 5 && ext.allSatisfy({ $0.isLetter || $0.isNumber })
-            ? ext : ""
+        func ext(of text: String) -> String {
+            guard let dot = text.lastIndex(of: ".") else { return "" }
+            let tail = String(text[text.index(after: dot)...])
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                .first.map(String.init) ?? ""
+            return tail.count <= 5 ? tail : ""
+        }
+        let pathExt = ext(of: path)
+        if systemExtensions.contains(pathExt)
+            || vlcExtensions.contains(pathExt) {
+            return pathExt
+        }
+        // 签名直链常把真实格式藏在查询串里（?file=a.mkv）。
+        if let query = lower.split(separator: "?").dropFirst().first {
+            for known in vlcExtensions + systemExtensions
+            where query.contains(".\(known)") {
+                return known
+            }
+        }
+        return pathExt
     }
 
     static func isDirectMediaURL(_ urlString: String) -> Bool {
@@ -427,9 +447,17 @@ enum SmartKernel {
                        isLiveHint: Bool = false) -> PlaybackKernelDecision {
         let lower = urlString.lowercased()
         let ext = pathExtension(of: urlString)
-        let isLive = isLiveHint || ext == "m3u8" && isLiveHint
+        let isLive = isLiveHint
         let format = ext.isEmpty ? "流媒体" : ext.uppercased()
 
+        if preference == "strong" {
+            // 强核规划中（见 KERNEL.md）：如实说明，先用自动双核。
+            var auto = decide(urlString: urlString, preference: "auto",
+                              isLiveHint: isLiveHint)
+            auto.reason = "强核还在规划中，先用自动双核："
+                + auto.reason
+            return auto
+        }
         if preference == "vlc" {
             return .init(choice: .vlc, formatLabel: format,
                          reason: "你在设置里手动选了 VLC 核，兼容格式更广；想省电和用画中画可切回自动。",
@@ -438,6 +466,11 @@ enum SmartKernel {
         if preference == "av" {
             return .init(choice: .system, formatLabel: format,
                          reason: "你在设置里手动选了系统核，省电、支持画中画和 AirPlay；播不了的格式切回自动即可。",
+                         isLive: isLive)
+        }
+        if lower.contains(".ass") || lower.contains("ass字幕") {
+            return .init(choice: .vlc, formatLabel: format,
+                         reason: "带 ASS 特效字幕，VLC 核渲染更完整，自动用 VLC 核。",
                          isLive: isLive)
         }
         if lower.hasPrefix("rtmp") || lower.hasPrefix("rtsp")
@@ -471,11 +504,11 @@ enum SmartKernel {
         }
         if lower.hasPrefix("file:") {
             return .init(choice: .system, formatLabel: "本地文件",
-                         reason: "本地文件先用系统核试，播不了会自动提示换 VLC 核。",
+                         reason: "本地文件先用系统核试，播不了会自动换 VLC 核接着播。",
                          isLive: false)
         }
         return .init(choice: .system, formatLabel: format,
-                     reason: "地址没带明确格式，先用系统核（省电、画中画）；卡住或没声时点这里一键换 VLC 核。",
+                     reason: "地址没带明确格式，先用系统核（省电、画中画）；播不了会自动换 VLC 核。",
                      isLive: isLive)
     }
 }
@@ -490,11 +523,14 @@ struct PlaybackBufferPolicy: Equatable {
     var waitsToMinimizeStalling: Bool
 
     static func policy(isLive: Bool) -> PlaybackBufferPolicy {
+        // 起播优先：不等攒够缓冲就先出画（waits=false），
+        // 点播预缓冲 20 秒抗抖动、直播 4 秒保低延迟；
+        // 卡顿自救仍由 StallAdvisor 降码率兜底。
         isLive
-            ? .init(forwardBufferSeconds: 6, vlcCacheMillis: 1500,
-                    waitsToMinimizeStalling: true)
-            : .init(forwardBufferSeconds: 30, vlcCacheMillis: 3000,
-                    waitsToMinimizeStalling: true)
+            ? .init(forwardBufferSeconds: 4, vlcCacheMillis: 1000,
+                    waitsToMinimizeStalling: false)
+            : .init(forwardBufferSeconds: 20, vlcCacheMillis: 2000,
+                    waitsToMinimizeStalling: false)
     }
 }
 

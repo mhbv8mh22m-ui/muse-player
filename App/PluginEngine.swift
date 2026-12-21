@@ -122,7 +122,11 @@ enum PluginEngine {
         if let cached { return cached }
         let text = try await APIClient.fetchText(urlString)
         cacheLock.lock()
-        scriptCache[urlString] = text
+        // 脚本缓存封顶：最多 24 份、单份超 2MB 不常驻，防内存涨。
+        if text.utf8.count <= 2 * 1024 * 1024 {
+            if scriptCache.count >= 24 { scriptCache.removeAll() }
+            scriptCache[urlString] = text
+        }
         cacheLock.unlock()
         return text
     }
@@ -707,7 +711,7 @@ enum SynchronousHTTP {
 
         let semaphore = DispatchSemaphore(value: 0)
         var result: NSDictionary = ["content": "", "code": 0, "headers": [:]]
-        let task = URLSession.shared.dataTask(with: request) { data, response, _ in
+        let task = SharedHTTP.session.dataTask(with: request) { data, response, _ in
             var headers: [String: String] = [:]
             var code = 0
             if let http = response as? HTTPURLResponse {

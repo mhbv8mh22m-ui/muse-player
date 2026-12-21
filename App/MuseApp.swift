@@ -9,16 +9,17 @@ struct MuseApp: App {
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now
+    /// 只实例化打开过的页签：冷启动不再把搜索/发现/网盘/
+    /// 助手等全部页面（及其网络任务）一口气建出来。
+    @State private var visitedTabs: Set<AppTab> = [.now]
     @State private var showSplash = true
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var wake = WakeWordListener.shared
 
     init() {
-        #if os(iOS) || os(tvOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        #endif
+        // 音频会话推迟到真正播放时激活（PlayerView.start），
+        // 冷启动少一步系统调用，也不抢占其他 App 的音频。
     }
 
     /// Extra bottom inset so scrollable content / the assistant
@@ -50,6 +51,7 @@ struct MuseApp: App {
             TabView(selection: $selection) {
                 ForEach(tabs) { tab in
                     Group {
+                        if visitedTabs.contains(tab) {
                         switch tab {
                         case .now: NowView()
                         case .sources: SourcesView()
@@ -62,6 +64,9 @@ struct MuseApp: App {
                         case .local: NavigationStack { LocalFilesView() }
                         case .settings: SettingsView()
                         case .assistant: AIChatView()
+                        }
+                        } else {
+                            Color.clear
                         }
                     }
                     .safeAreaPadding(.bottom, bottomBarClearance)
@@ -101,20 +106,25 @@ struct MuseApp: App {
             }
           }
           .museReadableTextSize()
+          .onChange(of: selection) { _, tab in
+              visitedTabs.insert(tab)
+          }
           .onChange(of: scenePhase) { _, phase in
               // 喊名字唤醒仅前台监听，后台自动停（省电/隐私）。
               wake.setAppActive(phase == .active)
+              // 进后台立即落盘待记的播放进度，不等节流计时。
+              if phase != .active { store.flushPendingSaves() }
           }
           .onChange(of: wake.lastCommand?.seq) { _, _ in
               // 喊醒后切到助手页执行指令（助手页消费 lastCommand）。
               if tabs.contains(.assistant) { selection = .assistant }
           }
-          .onAppear {
-              if wake.enabled { wake.start() }
-          }
           .task {
+              // 开场期间不启动唤醒监听（麦克风/识别引擎很重），
+              // 开场结束后再启动，冷启动更轻。
               try? await Task.sleep(for: .seconds(10))
               withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
+              if wake.enabled { wake.start() }
           }
         }
     }

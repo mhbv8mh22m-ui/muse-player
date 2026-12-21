@@ -5,6 +5,8 @@ import UIKit
 
 /// Second playback kernel: VLC (FFmpeg-based) for formats AVPlayer
 /// cannot handle (MKV / AVI / RMVB / FLV / WMV ...).
+/// 失败/卡顿/进度/轨道都回调给 PlayerView，由统一的
+/// KernelFallbackPlanner 决定重连还是换核（见 PlaybackEngine）。
 struct VLCPlayerView: UIViewRepresentable {
     let urlString: String
     var headers: [String: String] = [:]
@@ -12,48 +14,63 @@ struct VLCPlayerView: UIViewRepresentable {
     /// 音频首选语言（设置页）：VLC 按此自动选音轨。
     var preferredAudioLanguage: String = "default"
     var isLive: Bool = false
+    /// 卡顿等级（0 正常）：越高网络缓存越大，抗抖动。
+    var stallLevel: Int = 0
+    /// 换核/重连时从这里接着播（秒）；0 = 从头/直播边缘。
+    var startPositionSeconds: Double = 0
+    /// 重连代次：变化时重建播放（断线重连用）。
+    var restartToken: Int = 0
     var onEnded: (() -> Void)?
+    var onError: (() -> Void)?
+    var onStall: (() -> Void)?
+    /// 进度回调（秒, 总时长秒），约每秒一次：字幕/陪看/续播共用。
+    var onTime: ((Double, Double) -> Void)?
+    /// 轨道清单回调：(音轨, 字幕轨)，含当前选中项。
+    var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     /// 助手播放指令（暂停/继续/快进/倍速），seq 变化时执行一次。
     var command: PlayerCommandEnvelope?
+    /// 音轨/字幕轨切换指令，seq 变化时执行一次。
+    var trackCommand: VLCTrackCommand?
 
     func makeCoordinator() -> Coordinator {
-        let coordinator = Coordinator(onEnded: onEnded)
+        let coordinator = Coordinator()
+        coordinator.onEnded = onEnded
+        coordinator.onError = onError
+        coordinator.onStall = onStall
+        coordinator.onTime = onTime
+        coordinator.onTracks = onTracks
         // 不重放进入播放页之前发出的旧指令。
         coordinator.lastCommandSeq = command?.seq ?? 0
+        coordinator.lastTrackSeq = trackCommand?.seq ?? 0
+        coordinator.restartToken = restartToken
         return coordinator
     }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
-        let player = VLCMediaPlayer()
-        player.delegate = context.coordinator
-        player.drawable = view
-        if let url = URL(string: urlString) {
-            if let media = VLCMedia(url: url) {
-                for (key, value) in headers {
-                    media.addOption(":http-\(key.lowercased())=\(value)")
-                }
-                // 2.0 缓冲：直播小缓存保延迟，点播大缓存抗抖动。
-                let cache = PlaybackBufferPolicy.policy(isLive: isLive)
-                    .vlcCacheMillis
-                media.addOption(":network-caching=\(cache)")
-                media.addOption(":http-reconnect=true")
-                if let codes = vlcAudioLanguageCodes {
-                    media.addOption(":audio-language=\(codes)")
-                }
-                player.media = media
-            }
-        }
-        context.coordinator.player = player
-        player.play()
-        player.rate = Float(rate)
+        context.coordinator.attach(to: view)
+        startPlayback(context.coordinator)
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {
         let coordinator = context.coordinator
+        // 回调闭包每次刷新都换新，避免捕获旧状态。
+        coordinator.onEnded = onEnded
+        coordinator.onError = onError
+        coordinator.onStall = onStall
+        coordinator.onTime = onTime
+        coordinator.onTracks = onTracks
         coordinator.player?.rate = Float(rate)
+        if coordinator.restartToken != restartToken {
+            coordinator.restartToken = restartToken
+            startPlayback(coordinator)
+        }
+        if let trackCommand, trackCommand.seq != coordinator.lastTrackSeq {
+            coordinator.lastTrackSeq = trackCommand.seq
+            coordinator.applyTrack(trackCommand)
+        }
         guard let command, command.seq != coordinator.lastCommandSeq
         else { return }
         coordinator.lastCommandSeq = command.seq
@@ -76,6 +93,17 @@ struct VLCPlayerView: UIViewRepresentable {
         }
     }
 
+    private func startPlayback(_ coordinator: Coordinator) {
+        coordinator.begin(urlString: urlString, headers: headers,
+                          rate: rate,
+                          audioLanguageCodes: vlcAudioLanguageCodes,
+                          cacheMillis: PlaybackBufferPolicy
+                              .policy(isLive: isLive,
+                                      stallLevel: stallLevel)
+                              .vlcCacheMillis,
+                          startPositionSeconds: startPositionSeconds)
+    }
+
     /// libvlc 偏好音轨语言代码（逗号分隔，按优先级）。
     private var vlcAudioLanguageCodes: String? {
         switch preferredAudioLanguage {
@@ -89,22 +117,168 @@ struct VLCPlayerView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
-        coordinator.player?.stop()
-        coordinator.player = nil
+        coordinator.teardown()
     }
 
     final class Coordinator: NSObject, VLCMediaPlayerDelegate {
         var player: VLCMediaPlayer?
+        private weak var drawableView: UIView?
         var lastCommandSeq = 0
-        let onEnded: (() -> Void)?
-        init(onEnded: (() -> Void)?) { self.onEnded = onEnded }
+        var lastTrackSeq = 0
+        var restartToken = 0
+        var onEnded: (() -> Void)?
+        var onError: (() -> Void)?
+        var onStall: (() -> Void)?
+        var onTime: ((Double, Double) -> Void)?
+        var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
+        private var hasPlayed = false
+        private var errorReported = false
+        private var pendingStartSeconds: Double = 0
+        private var lastTimeReport = Date.distantPast
+        private var lastStallReport = Date.distantPast
+
+        func attach(to view: UIView) { drawableView = view }
+
+        func begin(urlString: String, headers: [String: String],
+                   rate: Double, audioLanguageCodes: String?,
+                   cacheMillis: Int, startPositionSeconds: Double) {
+            player?.stop()
+            hasPlayed = false
+            errorReported = false
+            pendingStartSeconds = startPositionSeconds
+            let player = VLCMediaPlayer()
+            player.delegate = self
+            player.drawable = drawableView
+            if let url = URL(string: urlString),
+               let media = VLCMedia(url: url) {
+                for (key, value) in headers {
+                    media.addOption(":http-\(key.lowercased())=\(value)")
+                }
+                // 缓冲：直播小缓存保延迟，点播大缓存抗抖动；
+                // 卡顿后 stallLevel 抬高缓存（见 PlaybackEngine）。
+                media.addOption(":network-caching=\(cacheMillis)")
+                media.addOption(":http-reconnect=true")
+                if let codes = audioLanguageCodes {
+                    media.addOption(":audio-language=\(codes)")
+                }
+                player.media = media
+            }
+            self.player = player
+            player.play()
+            player.rate = Float(rate)
+        }
+
+        func teardown() {
+            player?.stop()
+            player = nil
+        }
+
+        func applyTrack(_ command: VLCTrackCommand) {
+            guard let player else { return }
+            switch command.kind {
+            case .audio:
+                player.currentAudioTrackIndex = command.index
+            case .subtitle:
+                player.currentVideoSubTitleIndex = command.index
+            }
+            reportTracks()
+        }
 
         func mediaPlayerStateChanged(_ aNotification: Notification) {
-            if player?.state == .stopped {
-                onEnded?()
+            guard let player else { return }
+            switch player.state {
+            case .playing:
+                hasPlayed = true
+                seekToPendingStartIfNeeded()
+                reportTracks()
+            case .buffering:
+                // 播起来之后又缓冲 = 卡顿（限频上报，防刷屏）。
+                if hasPlayed,
+                   Date().timeIntervalSince(lastStallReport) > 5 {
+                    lastStallReport = Date()
+                    onStall?()
+                }
+            case .error:
+                if !errorReported {
+                    errorReported = true
+                    onError?()
+                }
+            case .ended:
+                if hasPlayed { onEnded?() }
+            case .stopped:
+                // 没播起来就停 = 加载失败；播完停 = 正常结束。
+                if hasPlayed {
+                    onEnded?()
+                } else if !errorReported {
+                    errorReported = true
+                    onError?()
+                }
+            default:
+                break
             }
         }
+
+        func mediaPlayerTimeChanged(_ aNotification: Notification) {
+            guard let player,
+                  Date().timeIntervalSince(lastTimeReport) > 0.9
+            else { return }
+            lastTimeReport = Date()
+            let position = Double(player.time?.intValue ?? 0) / 1000
+            let duration = Double(player.media?.length.intValue ?? 0) / 1000
+            if position > 0 || duration > 0 {
+                onTime?(position, duration)
+            }
+            seekToPendingStartIfNeeded()
+        }
+
+        private func seekToPendingStartIfNeeded() {
+            guard pendingStartSeconds > 5, let player,
+                  let length = player.media?.length.intValue,
+                  length > 0 else { return }
+            let target = pendingStartSeconds
+            pendingStartSeconds = 0
+            player.position = Float(min(0.99,
+                                        target / (Double(length) / 1000)))
+        }
+
+        private func reportTracks() {
+            guard let player else { return }
+            func tracks(names: [Any]?, indexes: [Any]?,
+                        current: Int32,
+                        kind: PlaybackTrackKind) -> [PlaybackTrackInfo] {
+                let names = names ?? []
+                let indexes = indexes ?? []
+                return names.enumerated().compactMap { offset, rawName in
+                    guard offset < indexes.count,
+                          let number = indexes[offset] as? NSNumber
+                    else { return nil }
+                    let index = number.int32Value
+                    // VLC 用 -1 表示「禁用」轨，界面上叫「关闭」。
+                    let name = index < 0 ? "关闭"
+                        : String(describing: rawName)
+                    return PlaybackTrackInfo(
+                        kind: kind, index: index, name: name,
+                        isSelected: index == current)
+                }
+            }
+            onTracks?(
+                tracks(names: player.audioTrackNames,
+                       indexes: player.audioTrackIndexes,
+                       current: player.currentAudioTrackIndex,
+                       kind: .audio),
+                tracks(names: player.videoSubTitlesNames,
+                       indexes: player.videoSubTitlesIndexes,
+                       current: player.currentVideoSubTitleIndex,
+                       kind: .subtitle))
+        }
     }
+}
+
+/// VLC 音轨/字幕轨切换指令（seq 保证重复点同一轨也能再执行）。
+struct VLCTrackCommand: Equatable {
+    var seq: Int
+    var kind: PlaybackTrackKind
+    var index: Int32
 }
 #elseif os(iOS) || os(tvOS)
 /// Stub until VLCKit SPM resolution is fixed; AVPlayer handles playback.
@@ -114,17 +288,40 @@ struct VLCPlayerView: View {
     var rate: Double = 1.0
     var preferredAudioLanguage: String = "default"
     var isLive: Bool = false
+    var stallLevel: Int = 0
+    var startPositionSeconds: Double = 0
+    var restartToken: Int = 0
     var onEnded: (() -> Void)?
+    var onError: (() -> Void)?
+    var onStall: (() -> Void)?
+    var onTime: ((Double, Double) -> Void)?
+    var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     var command: PlayerCommandEnvelope?
+    var trackCommand: VLCTrackCommand?
     var body: some View {
         EmptyHint(title: "此格式暂不支持",
                   message: "VLC 内核正在修复中，请换一个源或格式试试。")
     }
 }
+
+struct VLCTrackCommand: Equatable {
+    var seq: Int
+    var kind: PlaybackTrackKind
+    var index: Int32
+}
+#endif
+
+#if os(macOS)
+/// Mac 无 VLC 核：类型占位，保证 PlayerView 跨平台编译。
+struct VLCTrackCommand: Equatable {
+    var seq: Int
+    var kind: PlaybackTrackKind
+    var index: Int32
+}
 #endif
 
 enum PlaybackKernel {
-    /// 2.0 智能选核的兼容入口（判定与说明见 SmartKernel）。
+    /// 智能选核的兼容入口（判定与说明见 SmartKernel）。
     static func needsVLC(urlString: String) -> Bool {
         SmartKernel.decide(urlString: urlString).choice == .vlc
     }

@@ -24,14 +24,9 @@ enum PlayerError: LocalizedError {
 }
 
 enum APIClient {
-    private static var session: URLSession {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
-        ]
-        return URLSession(configuration: config)
-    }
+    /// 共享会话（连接复用+缓存），见 Performance.swift。
+    /// 旧版每次请求新建 URLSession，连接与缓存全浪费。
+    private static var session: URLSession { SharedHTTP.session }
 
     static func fetchData(_ urlString: String) async throws -> Data {
         guard let url = URL(string: urlString.trimmingCharacters(in: .whitespaces)) else {
@@ -56,7 +51,7 @@ enum APIClient {
             throw PlayerError.badURL(urlString)
         }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 20
+        request.timeoutInterval = 15
         request.setValue(
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
             forHTTPHeaderField: "User-Agent"

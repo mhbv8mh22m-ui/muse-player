@@ -624,3 +624,222 @@ extension MuseTests {
                        PosterRGB.fallback(forTitle: "繁花"))
     }
 }
+
+extension MuseTests {
+    // MARK: 性能层（搜索限流/去重/早退、字幕二分、海报降采样）
+
+    private func perfSite(_ key: String) -> Site {
+        Site(key: key, name: key, type: 1,
+             api: "https://example.com/\(key)")
+    }
+
+    @MainActor
+    func testSearchEngineDedupesAndCapsConcurrency() async {
+        let sites = (0..<12).map { perfSite("s\($0)") }
+        let probe = ConcurrencyProbe()
+        let results = await SearchEngine.search(
+            sites: sites, keyword: "片", deadlineSeconds: 10,
+            fetcher: { site, _ in
+                await probe.enter()
+                try? await Task.sleep(for: .milliseconds(30))
+                await probe.leave()
+                // 每源都返回同一条 + 一条独有，验证增量去重。
+                return [
+                    VodItem(siteKey: "dup", siteName: site.name,
+                            vodId: "1", title: "片"),
+                    VodItem(siteKey: site.key, siteName: site.name,
+                            vodId: "2", title: "片 \(site.key)"),
+                ]
+            })
+        XCTAssertEqual(results.count, 13)
+        let peak = await probe.peak
+        XCTAssertLessThanOrEqual(peak, SearchEngine.maxConcurrent)
+    }
+
+    @MainActor
+    func testSearchEngineEarlyExactExit() async {
+        let sites = (0..<10).map { perfSite("e\($0)") }
+        let started = Date()
+        let results = await SearchEngine.search(
+            sites: sites, keyword: "目标", deadlineSeconds: 30,
+            earlyExactCount: 2,
+            fetcher: { site, _ in
+                // 慢源 5 秒，快源立刻给精确命中：应早退不等慢源。
+                if site.key.hasSuffix("9") {
+                    try? await Task.sleep(for: .seconds(5))
+                    return []
+                }
+                return [VodItem(siteKey: site.key, siteName: site.name,
+                                vodId: "1", title: "目标")]
+            })
+        XCTAssertGreaterThanOrEqual(
+            results.filter { $0.title == "目标" }.count, 2)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+    }
+
+    func testSearchRankedExactFirstAndPerTitleCap() {
+        let items = [
+            VodItem(siteKey: "a", siteName: "a", vodId: "1", title: "别名片"),
+            VodItem(siteKey: "b", siteName: "b", vodId: "2", title: "片"),
+            VodItem(siteKey: "c", siteName: "c", vodId: "3", title: "片"),
+            VodItem(siteKey: "d", siteName: "d", vodId: "4", title: "片"),
+        ]
+        let ranked = SearchEngine.ranked(items, keyword: "片")
+        XCTAssertEqual(ranked.first?.title, "片")
+        XCTAssertEqual(ranked.filter { $0.title == "片" }.count, 2)
+    }
+
+    func testCueLookupBinarySearch() {
+        let cues = (0..<1000).map {
+            (start: Double($0 * 3), end: Double($0 * 3 + 2),
+             text: "句\($0)")
+        }
+        XCTAssertEqual(
+            CueLookup.text(in: cues, at: 1501, start: \.start,
+                           end: \.end, text: \.text), "句500")
+        XCTAssertEqual(
+            CueLookup.text(in: cues, at: 1502.5, start: \.start,
+                           end: \.end, text: \.text), "")
+        XCTAssertEqual(
+            CueLookup.text(in: cues, at: -1, start: \.start,
+                           end: \.end, text: \.text), "")
+    }
+
+    func testPosterDownsampleRejectsGarbage() {
+        XCTAssertNil(PosterImageLoader.downsample(
+            data: Data("not an image".utf8), maxPixel: 420))
+    }
+}
+
+private actor ConcurrencyProbe {
+    private var current = 0
+    private(set) var peak = 0
+    func enter() { current += 1; peak = max(peak, current) }
+    func leave() { current -= 1 }
+}
+
+extension MuseTests {
+    // MARK: 内核升级（自动换核/重连/卡顿分级/轨道/第三核预留）
+
+    func testKernelFallbackPlanner() {
+        // 格式不支持 + 自动模式：立刻换核。
+        XCTAssertEqual(
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "auto",
+                failure: .unsupported, attempt: 0, isLive: false,
+                otherKernelCanPlay: true),
+            .switchKernel(
+                to: .vlc,
+                message: "系统核播不了这个格式，已自动换VLC 核接着播。"))
+        // 手动选核不擅自换，只提示。
+        if case .giveUp = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "av",
+            failure: .unsupported, attempt: 0, isLive: false,
+            otherKernelCanPlay: true) {
+        } else { XCTFail("手动选核不应自动换核") }
+        // 网络失败：先退避重连，用尽后自动换核。
+        if case .reconnect(let delay, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "auto",
+                failure: .network, attempt: 0, isLive: false,
+                otherKernelCanPlay: true) {
+            XCTAssertEqual(delay, 1)
+        } else { XCTFail("网络失败应先重连") }
+        if case .switchKernel(let to, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "auto",
+                failure: .network, attempt: 3, isLive: false,
+                otherKernelCanPlay: true) {
+            XCTAssertEqual(to, .vlc)
+        } else { XCTFail("重连用尽应自动换核") }
+        // 另一核也播不了：放弃并说明，不无限循环。
+        if case .giveUp = KernelFallbackPlanner.nextAction(
+            current: .vlc, preference: "auto",
+            failure: .unsupported, attempt: 0, isLive: false,
+            otherKernelCanPlay: false) {
+        } else { XCTFail("双核都播不了应放弃") }
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 0), 1)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 3), 8)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 9), 15)
+        XCTAssertGreaterThan(ReconnectPolicy.maxAttempts(isLive: true),
+                             ReconnectPolicy.maxAttempts(isLive: false))
+        // VLC 失败换系统核：只对系统核主场格式值得换。
+        XCTAssertTrue(KernelFallbackPlanner.otherKernelCanPlay(
+            urlString: "https://x.test/a.mp4", current: .vlc))
+        XCTAssertFalse(KernelFallbackPlanner.otherKernelCanPlay(
+            urlString: "https://x.test/a.mkv", current: .vlc))
+    }
+
+    func testStallEscalationAndBuffer() {
+        let now = Date()
+        XCTAssertEqual(StallEscalation.plan(
+            stallTimes: [now], isLive: false, now: now).level, 0)
+        let lowered = StallEscalation.plan(
+            stallTimes: [now, now], isLive: false, now: now)
+        XCTAssertEqual(lowered.level, 1)
+        XCTAssertGreaterThan(lowered.bitrateCap, 0)
+        let severe = StallEscalation.plan(
+            stallTimes: Array(repeating: now, count: 6),
+            isLive: false, now: now)
+        XCTAssertEqual(severe.level, 2)
+        XCTAssertLessThan(severe.bitrateCap, lowered.bitrateCap)
+        XCTAssertTrue(StallEscalation.shouldRestoreBitrate(
+            lastStall: now.addingTimeInterval(-100), now: now))
+        XCTAssertFalse(StallEscalation.shouldRestoreBitrate(
+            lastStall: now.addingTimeInterval(-10), now: now))
+        // 卡顿后加大预缓冲；直播仍比点播小。
+        XCTAssertGreaterThan(
+            PlaybackBufferPolicy.policy(isLive: false, stallLevel: 1)
+                .forwardBufferSeconds,
+            PlaybackBufferPolicy.policy(isLive: false, stallLevel: 0)
+                .forwardBufferSeconds)
+        XCTAssertLessThan(
+            PlaybackBufferPolicy.policy(isLive: true, stallLevel: 1)
+                .vlcCacheMillis,
+            PlaybackBufferPolicy.policy(isLive: false, stallLevel: 1)
+                .vlcCacheMillis)
+    }
+
+    func testSmartKernelFormatsAndStrongSlot() {
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.webm").choice, .vlc)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.m2ts").choice, .vlc)
+        // 签名直链把格式藏在查询串里也能识别。
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/play?file=a.mkv&token=1").choice,
+            .vlc)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/live.m3u8",
+            isLiveHint: true).isLive, true)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4").isLive, false)
+        // 强核规划中：选了也如实说明并回退自动双核，不假装已接入。
+        let strong = SmartKernel.decide(
+            urlString: "https://x.test/a.mkv", preference: "strong")
+        XCTAssertEqual(strong.choice, .vlc)
+        XCTAssertTrue(strong.reason.contains("规划中"))
+        XCTAssertEqual(
+            PlaybackKernelRegistry.descriptor(id: "strong")?.isAvailable,
+            false)
+        XCTAssertEqual(
+            PlaybackKernelRegistry.descriptor(id: "vlc")?.isAvailable,
+            true)
+        XCTAssertTrue(FormatCoverageTable.summaryText.contains("MKV"))
+    }
+
+    func testSubtitleOffsetLookup() {
+        let cues = [SubtitleCue(start: 10, end: 12, text: "你好"),
+                    SubtitleCue(start: 13, end: 15, text: "世界")]
+        XCTAssertEqual(SubtitleCueLookup.currentText(
+            cues: cues, position: 11, offsetSeconds: 0), "你好")
+        // 字幕延后 1 秒：11 秒时正好显示第一句（原 10 秒句）。
+        XCTAssertEqual(SubtitleCueLookup.currentText(
+            cues: cues, position: 11, offsetSeconds: 1), "你好")
+        XCTAssertEqual(SubtitleCueLookup.currentText(
+            cues: cues, position: 10.5, offsetSeconds: 1), "")
+        // 字幕提前 1 秒：12.5 秒已是第二句。
+        XCTAssertEqual(SubtitleCueLookup.currentText(
+            cues: cues, position: 12.5, offsetSeconds: -1), "世界")
+    }
+}

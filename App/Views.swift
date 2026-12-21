@@ -342,13 +342,12 @@ struct PosterWallSkeleton: View {
 
 struct PosterCard: View {
     let item: VodItem
-    @State private var pressed = false
     /// tvOS remote focus (reflects the enclosing NavigationLink/Button).
     @Environment(\.isFocused) private var focused
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
+            CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
                 image.resizable().aspectRatio(2 / 3, contentMode: .fill)
             } placeholder: {
                 ZStack {
@@ -406,7 +405,6 @@ struct PosterCard: View {
                     .padding(6)
             }
         }
-        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
         #if os(tvOS)
         .scaleEffect(focused ? 1.07 : 1)
         .shadow(color: focused ? Theme.amber.opacity(0.8) : .clear,
@@ -414,9 +412,6 @@ struct PosterCard: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
         #endif
-        .scaleEffect(pressed ? 0.97 : 1)
-        .animation(.spring(response: 0.3), value: pressed)
-        .onLongPressGesture(minimumDuration: 0.01, pressing: { pressed = $0 }) {}
         .posterReveal(seed: item.title)
     }
 }
@@ -517,7 +512,7 @@ struct NowView: View {
                     if !store.history.isEmpty {
                         sectionTitle("继续观看")
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                            LazyHStack(spacing: 8) {
                                 ForEach(store.history) { entry in
                                     NavigationLink {
                                         PlayerView(
@@ -773,7 +768,7 @@ struct NowView: View {
                     ZStack(alignment: .bottomLeading) {
                         if let pic = pick.item.pic,
                            let picURL = URL(string: pic) {
-                            AsyncImage(url: picURL) { image in
+                            CachedPosterImage(url: picURL, maxPixel: 1100) { image in
                                 image.resizable()
                                     .aspectRatio(16 / 10, contentMode: .fill)
                             } placeholder: {
@@ -1141,7 +1136,7 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 // 详情头图铺满屏幕宽度（2.0 大改，不再是内缩小卡）
                 if let pic = item.pic, let picURL = URL(string: pic) {
-                    AsyncImage(url: picURL) { image in
+                    CachedPosterImage(url: picURL, maxPixel: 1100) { image in
                         image.resizable().aspectRatio(4 / 3, contentMode: .fill)
                     } placeholder: {
                         Theme.amberGradient.aspectRatio(4 / 3, contentMode: .fill)
@@ -1163,7 +1158,7 @@ struct DetailView: View {
                     .posterReveal(seed: item.title)
                 }
                 HStack(alignment: .top, spacing: 16) {
-                    AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
+                    CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
                         image.resizable().aspectRatio(2 / 3, contentMode: .fill)
                     } placeholder: {
                         Color.secondary.opacity(0.15)
@@ -1306,6 +1301,7 @@ struct SearchView: View {
     @State private var results: [VodItem] = []
     @State private var searching = false
     @State private var searched = false
+    @State private var searchTask: Task<Void, Never>?
     @AppStorage("searchHistory") private var historyRaw = ""
 
     private var history: [String] {
@@ -1335,7 +1331,7 @@ struct SearchView: View {
                                 ForEach(history, id: \.self) { term in
                                     Button(term) {
                                         keyword = term
-                                        Task { await search() }
+                                        startSearch()
                                     }
                                     .font(.subheadline)
                                     .lineLimit(1)
@@ -1376,10 +1372,22 @@ struct SearchView: View {
             .cinemaBackground()
             .navigationTitle("搜索")
             .searchable(text: $keyword, prompt: "片名")
-            .onSubmit(of: .search) {
-                Task { await search() }
+            .onSubmit(of: .search) { startSearch() }
+            // 防抖：停打 400ms 自动搜，连续输入只发最后一轮；
+            // 新一轮会取消上一轮，慢源结果不会串到新关键词。
+            .task(id: keyword) {
+                let query = keyword.trimmingCharacters(in: .whitespaces)
+                guard query.count >= 2 else { return }
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                startSearch()
             }
         }
+    }
+
+    private func startSearch() {
+        searchTask?.cancel()
+        searchTask = Task { await search() }
     }
 
     private func search() async {
@@ -1391,20 +1399,13 @@ struct SearchView: View {
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
         historyRaw = terms.prefix(12).joined(separator: "\n")
-
-        // Query every supported source at once; results stream in as they arrive.
-        await withTaskGroup(of: [VodItem].self) { group in
-            for site in store.supportedSites where site.searchable != 0 {
-                group.addTask {
-                    (try? await APIClient.search(site: site, keyword: query)) ?? []
-                }
-            }
-            for await batch in group {
-                let known = Set(results.map(\.id))
-                results += batch.filter { !known.contains($0.id) }
-            }
+        // 限流并发+流式出结果+12 秒截止，不等最慢的源。
+        _ = await SearchEngine.search(
+            sites: store.supportedSites, keyword: query
+        ) { streamed in
+            if !Task.isCancelled { results = streamed }
         }
-        searching = false
+        if !Task.isCancelled { searching = false }
     }
 }
 
@@ -1746,7 +1747,7 @@ struct SettingsView: View {
     }
 
     private var avSummary: String {
-        let kernelText = kernel == "av" ? "系统" : kernel == "vlc" ? "VLC" : "自动"
+        let kernelText = kernel == "av" ? "系统" : kernel == "vlc" ? "VLC" : kernel == "strong" ? "强核规划中" : "自动"
         let rateText = playbackRate == 1.0 ? "1.0x"
             : String(format: "%.2gx", playbackRate)
         return "内核 \(kernelText) · 默认倍速 \(rateText) · 画质增强 · 陪看\(companionMode ? "开" : "关")"
@@ -2276,9 +2277,25 @@ struct SettingsView: View {
                     Text("自动").tag("auto")
                     Text("系统").tag("av")
                     Text("VLC").tag("vlc")
+                    Text("强核（规划中）").tag("strong")
                 }
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
+            }
+            // 格式覆盖只留主字：谁播什么，一眼看清。
+            ForEach(PlaybackKernelRegistry.all) { kernelInfo in
+                HStack {
+                    Text(kernelInfo.name)
+                    Spacer()
+                    Text(kernelInfo.summary)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Text("失败自救")
+                Spacer()
+                Text("断线重连 · 自动换核")
+                    .foregroundStyle(.secondary)
             }
             Divider().opacity(0.3)
             HStack {
@@ -2868,7 +2885,7 @@ private struct HistoryRow: View {
     @ViewBuilder
     private var poster: some View {
         if let pic = entry.item.pic, let url = URL(string: pic) {
-            AsyncImage(url: url) { image in
+            CachedPosterImage(url: url) { image in
                 image.resizable().aspectRatio(contentMode: .fill)
             } placeholder: {
                 Color.black.opacity(0.05)

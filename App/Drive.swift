@@ -96,7 +96,7 @@ enum DriveClient {
             request.setValue(drive.token, forHTTPHeaderField: "Authorization")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, _) = try await SharedHTTP.session.data(for: request)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw PlayerError.emptyResponse
         }
@@ -156,7 +156,7 @@ enum DriveClient {
         request.httpBody = Data("""
         <?xml version="1.0"?><propfind xmlns="DAV:"><prop><displayname/><resourcetype/><getcontentlength/></prop></propfind>
         """.utf8)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await SharedHTTP.session.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw PlayerError.message("WebDAV 请求失败 (\(http.statusCode))，请检查地址和账号")
         }

@@ -65,6 +65,23 @@ struct PlayerView: View {
     @State private var bitrateCapped = false
     @State private var nextPreloaded = false
     @State private var preloadedAsset: AVURLAsset?
+    // 内核升级：失败自动换核/断线重连/卡顿分级/双核轨道
+    @State private var recoveryAttempt = 0
+    @State private var failureHandled = false
+    @State private var resumePosition: Double = 0
+    @State private var vlcRestartToken = 0
+    @State private var vlcAudioTracks: [PlaybackTrackInfo] = []
+    @State private var vlcSubtitleTracks: [PlaybackTrackInfo] = []
+    @State private var vlcTrackCommand: VLCTrackCommand?
+    @State private var vlcTrackSeq = 0
+    @State private var stallLevel = 0
+    @State private var lastStallAt: Date?
+    @State private var vlcProgressTicks = 0
+    @AppStorage("subtitleOffsetSeconds") private var subtitleOffset: Double = 0
+    /// 内置字幕轨（AVPlayer legible media selection group）。
+    @State private var legibleGroup: AVMediaSelectionGroup?
+    @State private var legibleOptions: [AVMediaSelectionOption] = []
+    @State private var selectedLegibleName = ""
 
     /// 2.0 智能选核：按格式/直播/协议自动选，并能说明为什么。
     private var kernelDecision: PlaybackKernelDecision {
@@ -114,18 +131,33 @@ struct PlayerView: View {
                 Button("知道了", role: .cancel) {}
             } message: {
                 Text(kernelDecision.explanation
-                     + (nextPreloaded ? "\n下一集已预热，播完衔接更快。" : ""))
+                     + (nextPreloaded ? "\n下一集已预热，播完衔接更快。" : "")
+                     + "\n\n格式覆盖：\n" + FormatCoverageTable.summaryText
+                     + "\n\n" + PlaybackKernelRegistry.strongKernelNote)
             }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
                 isPlaying = useVLC ? vlcPlaying : (player?.rate ?? 0) > 0
+                if !useVLC, player?.currentItem?.status == .failed {
+                    handleFailure(.network)
+                }
+                if bitrateCapped,
+                   StallEscalation.shouldRestoreBitrate(
+                       lastStall: lastStallAt) {
+                    bitrateCapped = false
+                    stallLevel = 0
+                    player?.currentItem?.preferredPeakBitRate = 0
+                }
                 syncPresence()
             }
             .onChange(of: commandCenter.last) { _, envelope in
                 if let envelope { execute(envelope.command) }
             }
             .onChange(of: useVLC) { _, vlc in
-                // 卡顿自救里手动换核：停旧核、起新核。
+                // 换核（手动/自动/卡顿自救）：停旧核、起新核，
+                // 从刚才的进度接着播，不从头来。
+                resumePosition = nowSeconds
+                failureHandled = false
                 if vlc {
                     player?.pause()
                     player = nil
@@ -137,6 +169,10 @@ struct PlayerView: View {
             .onReceive(NotificationCenter.default.publisher(
                 for: .AVPlayerItemPlaybackStalled)) { _ in
                 handleStall()
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: .AVPlayerItemFailedToPlayToEndTime)) { _ in
+                if !useVLC { handleFailure(.network) }
             }
             .onChange(of: companionEmotion) { _, emotion in
                 maybeWhisper(emotion)
@@ -176,8 +212,27 @@ struct PlayerView: View {
                 preferredAudioLanguage:
                     AVPlaybackPreferences.preferredAudioLanguage,
                 isLive: isLive,
+                stallLevel: stallLevel,
+                startPositionSeconds: resumePosition,
+                restartToken: vlcRestartToken,
                 onEnded: onEnded,
-                command: commandCenter.last)
+                onError: { handleFailure(.unknown) },
+                onStall: { handleStall() },
+                onTime: { position, duration in
+                    handleVLCTime(position: position, duration: duration)
+                },
+                onTracks: { audio, subtitles in
+                    vlcAudioTracks = audio
+                    vlcSubtitleTracks = subtitles
+                },
+                command: commandCenter.last,
+                trackCommand: vlcTrackCommand)
+        .overlay {
+            if !danmaku.isEmpty {
+                DanmakuOverlay(items: danmaku, now: nowSeconds)
+            }
+        }
+        .overlay(alignment: .bottom) { subtitleOverlay }
         .overlay(alignment: .bottomTrailing) { companionOverlay }
         #else
         EmptyHint(title: "此格式需要 VLC 内核",
@@ -291,6 +346,14 @@ struct PlayerView: View {
             HStack(spacing: 8) {
                 Image(systemName: "wifi.exclamationmark")
                 Text(stallBanner).font(.subheadline.weight(.medium))
+                if stallLevel >= 2 {
+                    Button(useVLC ? "换系统核" : "换 VLC 核") {
+                        stallBanner = ""
+                        kernelOverride = useVLC ? "av" : "vlc"
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.amber)
+                }
                 Button("知道了") { stallBanner = "" }
                     .font(.subheadline.bold())
                     .foregroundStyle(Theme.amber)
@@ -306,21 +369,94 @@ struct PlayerView: View {
         }
     }
 
-    /// 卡顿自救：2 次自动降码率保流畅，4 次提示换线/换核。
+    /// 卡顿分级自救：降码率阶梯保流畅，反复卡给一键换核，
+    /// 90 秒顺了自动恢复清晰度（见 StallEscalation）。
     private func handleStall() {
-        stallTimes.append(Date())
+        let now = Date()
+        stallTimes.append(now)
         stallTimes = stallTimes.filter {
-            Date().timeIntervalSince($0) <= 120
+            now.timeIntervalSince($0) <= 120
         }
-        let advice = StallAdvisor.advice(stallTimes: stallTimes)
-        if advice == .lowerBitrate, !bitrateCapped {
+        lastStallAt = now
+        let plan = StallEscalation.plan(stallTimes: stallTimes,
+                                        isLive: isLive, now: now)
+        stallLevel = plan.level
+        if plan.bitrateCap > 0 {
             bitrateCapped = true
-            player?.currentItem?.preferredPeakBitRate = 2_500_000
+            player?.currentItem?.preferredPeakBitRate = plan.bitrateCap
         }
-        if let message = StallAdvisor.message(for: advice, isLive: isLive) {
-            withAnimation { stallBanner = message }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                withAnimation { stallBanner = "" }
+        if let message = plan.message {
+            showBanner(message)
+        }
+    }
+
+    private func showBanner(_ message: String) {
+        withAnimation { stallBanner = message }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            withAnimation { stallBanner = "" }
+        }
+    }
+
+    /// 播放失败统一入口：自动模式先退避重连、再自动换核；
+    /// 手动选核不擅自换，只提示（见 KernelFallbackPlanner）。
+    private func handleFailure(_ kind: PlaybackFailureKind) {
+        guard !failureHandled else { return }
+        failureHandled = true
+        let current = kernelDecision.choice
+        let action = KernelFallbackPlanner.nextAction(
+            current: current,
+            preference: kernelOverride ?? kernel,
+            failure: kind,
+            attempt: recoveryAttempt,
+            isLive: isLive,
+            otherKernelCanPlay: KernelFallbackPlanner
+                .otherKernelCanPlay(urlString: urlString, current: current))
+        switch action {
+        case .reconnect(let delay, let message):
+            recoveryAttempt += 1
+            resumePosition = nowSeconds
+            showBanner(message)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                failureHandled = false
+                if useVLC {
+                    vlcRestartToken += 1
+                } else {
+                    player?.pause()
+                    player = nil
+                    start()
+                }
+            }
+        case .switchKernel(let to, let message):
+            recoveryAttempt = 0
+            showBanner(message)
+            kernelOverride = to == .vlc ? "vlc" : "av"
+        case .giveUp(let message):
+            recoveryAttempt = 0
+            showBanner(message)
+        }
+    }
+
+    /// VLC 进度回调：字幕/弹幕/陪看/续播与系统核同一套。
+    private func handleVLCTime(position: Double, duration: Double) {
+        nowSeconds = position
+        if duration > 0 { durationSeconds = duration }
+        if !cues.isEmpty {
+            currentCue = SubtitleCueLookup.currentText(
+                cues: cues, position: position,
+                offsetSeconds: subtitleOffset)
+        }
+        maybePreloadNext(position: position, duration: duration)
+        vlcProgressTicks += 1
+        if vlcProgressTicks % 5 == 0, let vodItem, let episode {
+            store.recordProgress(item: vodItem, episode: episode,
+                                 position: position)
+        }
+        if skipOutro > 0, !outroTriggered, episode != nil,
+           duration > skipOutro + 60,
+           position >= duration - skipOutro {
+            outroTriggered = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                onEnded?()
             }
         }
     }
@@ -336,8 +472,9 @@ struct PlayerView: View {
         nextPreloaded = true
         let asset = AVURLAsset(url: url)
         preloadedAsset = asset
+        NextEpisodeAssetCache.shared.store(urlString: next, asset: asset)
         asset.loadValuesAsynchronously(
-            forKeys: ["playable", "duration"]) {}
+            forKeys: ["playable", "duration", "tracks"]) {}
     }
 
     /// 把当前陪看状态同步给助手页/底栏（同一个 Muse）。
@@ -407,8 +544,28 @@ struct PlayerView: View {
         NavigationStack {
             List {
                 if useVLC {
-                    Text("VLC 内核按「设置 → 声音与视频」里的音频首选语言自动选轨，播放中不能手动切换。")
-                        .font(.body).lineSpacing(3)
+                    if vlcAudioTracks.count < 2 {
+                        Text(vlcAudioTracks.isEmpty
+                             ? "这个视频没有可切换的音轨（或还没加载出来）。"
+                             : "只有一条音轨：\(vlcAudioTracks[0].name)")
+                            .font(.body)
+                    } else {
+                        ForEach(vlcAudioTracks) { track in
+                            Button {
+                                selectVLCTrack(track)
+                                showAudioTrackSheet = false
+                            } label: {
+                                HStack {
+                                    Text(track.name).font(.body)
+                                    Spacer()
+                                    if track.isSelected {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Theme.amber)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if audioOptions.count < 2 {
                     Text(audioOptions.isEmpty
                          ? "这个视频没有可切换的音轨。"
@@ -602,8 +759,47 @@ struct PlayerView: View {
                 Button { showSubtitleSearch = true } label: {
                     Label("在线搜索字幕", systemImage: "magnifyingglass")
                 }
-                maybePreloadNext(position: time.seconds,
-                                 duration: durationSeconds)
+                if useVLC, vlcSubtitleTracks.count > 1 {
+                    Divider()
+                    ForEach(vlcSubtitleTracks) { track in
+                        Button { selectVLCTrack(track) } label: {
+                            if track.isSelected {
+                                Label(track.name, systemImage: "checkmark")
+                            } else { Text(track.name) }
+                        }
+                    }
+                } else if !useVLC, legibleOptions.count > 1 {
+                    Divider()
+                    ForEach(legibleOptions, id: \.displayName) { option in
+                        Button { selectLegible(option) } label: {
+                            if option.displayName == selectedLegibleName {
+                                Label(option.displayName,
+                                      systemImage: "checkmark")
+                            } else { Text(option.displayName) }
+                        }
+                    }
+                }
+                if !cues.isEmpty {
+                    Divider()
+                    Button {
+                        subtitleOffset = max(-10, subtitleOffset - 0.5)
+                    } label: {
+                        Label("字幕提前 0.5 秒",
+                              systemImage: "backward.frame")
+                    }
+                    Button {
+                        subtitleOffset = min(10, subtitleOffset + 0.5)
+                    } label: {
+                        Label("字幕延后 0.5 秒",
+                              systemImage: "forward.frame")
+                    }
+                    if subtitleOffset != 0 {
+                        Button { subtitleOffset = 0 } label: {
+                            Label("字幕偏移归零",
+                                  systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                }
                 if !cues.isEmpty {
                     Button(role: .destructive) {
                         cues = []
@@ -620,7 +816,20 @@ struct PlayerView: View {
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 if useVLC {
-                    Text("VLC 内核按设置里的首选语言自动选音轨")
+                    if vlcAudioTracks.count < 2 {
+                        Text(vlcAudioTracks.isEmpty
+                             ? "这个视频没有可切换的音轨"
+                             : "只有一条音轨：\(vlcAudioTracks[0].name)")
+                    } else {
+                        ForEach(vlcAudioTracks) { track in
+                            Button { selectVLCTrack(track) } label: {
+                                if track.isSelected {
+                                    Label(track.name,
+                                          systemImage: "checkmark")
+                                } else { Text(track.name) }
+                            }
+                        }
+                    }
                 } else if audioOptions.count < 2 {
                     Text(audioOptions.isEmpty
                          ? "这个视频没有可切换的音轨"
@@ -670,14 +879,26 @@ struct PlayerView: View {
 
     private func start() {
         guard !useVLC, player == nil, let url = URL(string: urlString) else { return }
-        let asset = headers.isEmpty
-            ? AVURLAsset(url: url)
-            : AVURLAsset(url: url, options: [
-                "AVURLAssetHTTPHeaderFieldsKey": headers
-            ])
+        #if os(iOS) || os(tvOS)
+        try? AVAudioSession.sharedInstance()
+            .setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+        // 下一集预热过的资产直接复用，衔接不用从零加载。
+        let asset = NextEpisodeAssetCache.shared.take(urlString: urlString)
+            ?? (headers.isEmpty
+                ? AVURLAsset(url: url)
+                : AVURLAsset(url: url, options: [
+                    "AVURLAssetHTTPHeaderFieldsKey": headers
+                ]))
         let item = AVPlayerItem(asset: asset)
-        // 2.0 缓冲优化：点播多预缓冲抗抖动，直播少缓冲保低延迟。
-        let bufferPolicy = PlaybackBufferPolicy.policy(isLive: isLive)
+        // 缓冲优化：点播多预缓冲抗抖动，直播少缓冲保低延迟；
+        // 卡顿后加大预缓冲（stallLevel）。
+        let bufferPolicy = PlaybackBufferPolicy.policy(
+            isLive: isLive, stallLevel: stallLevel)
+        if bitrateCapped {
+            item.preferredPeakBitRate = StallEscalation.bitrateCaps[1]
+        }
         item.preferredForwardBufferDuration =
             bufferPolicy.forwardBufferSeconds
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isLive
@@ -700,6 +921,13 @@ struct PlayerView: View {
                         ?? group.defaultOption?.displayName ?? ""
                 }
             }
+            if let group = try? await asset.loadMediaSelectionGroup(
+                for: .legible) {
+                legibleGroup = group
+                legibleOptions = group.options
+                selectedLegibleName = item.currentMediaSelection
+                    .selectedMediaOption(in: group)?.displayName ?? ""
+            }
             await applyBetaColorConversion(item: item, asset: asset)
         }
         let avPlayer = AVPlayer(playerItem: item)
@@ -708,12 +936,22 @@ struct PlayerView: View {
         avPlayer.allowsExternalPlayback = true // AirPlay
         player = avPlayer
 
-        if let episode {
+        if resumePosition > 5, !isLive {
+            // 换核/重连回来：接着刚才的进度播。
+            avPlayer.seek(to: CMTime(seconds: resumePosition,
+                                     preferredTimescale: 600))
+        } else if let episode {
             let saved = store.savedPosition(forEpisodeURL: episode.urlString)
+            // 容差 seek：不必精确到帧，起播快一截（关键帧对齐）。
+            let tolerance = CMTime(seconds: 2, preferredTimescale: 600)
             if saved > 5 {
-                avPlayer.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+                avPlayer.seek(to: CMTime(seconds: saved, preferredTimescale: 600),
+                              toleranceBefore: tolerance,
+                              toleranceAfter: tolerance)
             } else if skipIntro > 0 {
-                avPlayer.seek(to: CMTime(seconds: skipIntro, preferredTimescale: 600))
+                avPlayer.seek(to: CMTime(seconds: skipIntro, preferredTimescale: 600),
+                              toleranceBefore: tolerance,
+                              toleranceAfter: tolerance)
             }
         }
         avPlayer.play()
@@ -745,10 +983,12 @@ struct PlayerView: View {
                     }
                 }
                 if !cues.isEmpty {
-                    currentCue = cues.first {
-                        $0.start <= time.seconds && time.seconds <= $0.end
-                    }?.text ?? ""
+                    currentCue = CueLookup.text(
+                        in: cues, at: time.seconds - subtitleOffset,
+                        start: \.start, end: \.end, text: \.text)
                 }
+                maybePreloadNext(position: time.seconds,
+                                 duration: durationSeconds)
             }
             guard let vodItem, let episode else { return }
             Task { @MainActor in
@@ -863,6 +1103,33 @@ struct PlayerView: View {
             composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_2020
             item.videoComposition = composition
         }
+    }
+
+    private func selectVLCTrack(_ track: PlaybackTrackInfo) {
+        vlcTrackSeq += 1
+        vlcTrackCommand = VLCTrackCommand(seq: vlcTrackSeq,
+                                          kind: track.kind,
+                                          index: track.index)
+        if track.kind == .audio {
+            vlcAudioTracks = vlcAudioTracks.map {
+                var copy = $0
+                copy.isSelected = $0.index == track.index
+                return copy
+            }
+        } else {
+            vlcSubtitleTracks = vlcSubtitleTracks.map {
+                var copy = $0
+                copy.isSelected = $0.index == track.index
+                return copy
+            }
+        }
+    }
+
+    private func selectLegible(_ option: AVMediaSelectionOption) {
+        guard let legibleGroup, let item = player?.currentItem
+        else { return }
+        item.select(option, in: legibleGroup)
+        selectedLegibleName = option.displayName
     }
 
     private func selectAudio(_ option: AVMediaSelectionOption) {
