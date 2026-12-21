@@ -542,15 +542,18 @@ struct PlayerView: View {
                 withMediaType: .video).first else { return }
         let characteristics = (try? await track.load(.mediaCharacteristics))
             ?? []
+        let formatDescriptions =
+            (try? await track.load(.formatDescriptions)) ?? []
+        let hasHDRTransfer = formatDescriptions.contains {
+            let transfer = CMFormatDescriptionGetExtension(
+                $0, extensionKey:
+                    kCMFormatDescriptionExtension_TransferFunction)
+            let text = String(describing: transfer ?? "" as CFString)
+            return text.contains("2084") || text.contains("HLG")
+                || text.contains("2100")
+        }
         let isHDR = characteristics.contains(.containsHDRVideo)
-            || (try? await track.load(.formatDescriptions))?.contains {
-                let transfer = CMFormatDescriptionGetExtension(
-                    $0, extensionKey:
-                        kCMFormatDescriptionExtension_TransferFunction)
-                let text = String(describing: transfer ?? "" as CFString)
-                return text.contains("2084") || text.contains("HLG")
-                    || text.contains("2100")
-            } == true
+            || hasHDRTransfer
         let context = CIContext()
         if toSDR, isHDR {
             let composition = AVMutableVideoComposition(
