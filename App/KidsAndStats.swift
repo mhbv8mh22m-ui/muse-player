@@ -192,32 +192,3 @@ struct KidsModeView: View {
         }
     }
 }
-
-// MARK: - 更多功能入口（设置页挂这里）
-
-struct MoreFeaturesView: View {
-    var body: some View {
-        List {
-            row("媒体库（Emby / Jellyfin / Plex）", icon: "server.rack") {
-                MediaServersView()
-            }
-            row("本地文件", icon: "folder") { LocalFilesView() }
-            row("儿童模式 / 家长锁", icon: "lock.shield") { KidsModeView() }
-        }
-        #if !os(tvOS)
-        .scrollContentBackground(.hidden)
-        #endif
-        .cinemaBackground()
-        .navigationTitle("更多功能")
-    }
-
-    private func row<Destination: View>(
-        _ title: String, icon: String,
-        @ViewBuilder destination: () -> Destination
-    ) -> some View {
-        NavigationLink(destination: destination) {
-            Label(title, systemImage: icon)
-        }
-        .listRowBackground(Color.clear)
-    }
-}
