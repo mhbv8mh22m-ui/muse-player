@@ -36,20 +36,63 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 // MARK: - TVBox subscription models
 
+/// One entry of a multi-warehouse （多仓） config: a named link to a
+/// single-warehouse （单仓） config. Published form:
+/// `{"urls":[{"name":"仓库一","url":"https://…/tvbox.json"}, …]}`
+struct WarehouseEntry: Decodable, Equatable {
+    var name: String
+    var url: String
+
+    enum CodingKeys: String, CodingKey { case name, url }
+
+    init(name: String, url: String) {
+        self.name = name
+        self.url = url
+    }
+
+    init(from decoder: Decoder) throws {
+        // Tolerate a bare string entry ("https://…") as well as objects.
+        if let single = try? decoder.singleValueContainer(),
+           let value = try? single.decode(String.self) {
+            name = ""
+            url = value
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeFlexibleString(.name) ?? ""
+        url = try c.decodeFlexibleString(.url) ?? ""
+    }
+
+    /// Absolute URL string, resolving relative warehouse links against
+    /// the multi-warehouse config they were listed in.
+    func resolvedURLString(against base: URL?) -> String {
+        let trimmed = url.trimmingCharacters(in: .whitespaces)
+        guard let base, !trimmed.hasPrefix("http") else { return trimmed }
+        return URL(string: trimmed, relativeTo: base)?.absoluteString ?? trimmed
+    }
+}
+
 struct TVBoxConfig: Decodable {
     var sites: [Site] = []
     var lives: [LiveSource] = []
+    /// Multi-warehouse entries; empty for a plain single-warehouse config.
+    var urls: [WarehouseEntry] = []
     /// Default spider JAR (Android DEX) referenced by csp_ sites.
     var spider: String?
 
-    enum CodingKeys: String, CodingKey { case sites, lives, spider }
+    enum CodingKeys: String, CodingKey { case sites, lives, urls, spider }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sites = (try? c.decodeIfPresent([Site].self, forKey: .sites)) ?? []
         lives = (try? c.decodeIfPresent([LiveSource].self, forKey: .lives)) ?? []
+        urls = ((try? c.decodeIfPresent([WarehouseEntry].self, forKey: .urls)) ?? [])
+            .filter { !$0.url.trimmingCharacters(in: .whitespaces).isEmpty }
         spider = try c.decodeFlexibleString(.spider)
     }
+
+    var isMultiWarehouse: Bool { !urls.isEmpty }
+    var isEmpty: Bool { sites.isEmpty && lives.isEmpty && urls.isEmpty }
 }
 
 /// What kind of engine a site needs, derived from TVBox `type` + `api`.
