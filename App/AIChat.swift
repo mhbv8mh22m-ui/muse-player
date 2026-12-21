@@ -42,8 +42,10 @@ struct AIChatView: View {
                                 HStack {
                                     if message.role == "user" { Spacer() }
                                     Text(message.text)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
+                                        .font(.body)
+                                        .lineSpacing(3)
+                                        .padding(.horizontal, 15)
+                                        .padding(.vertical, 11)
                                         .background(
                                             message.role == "user"
                                                 ? Theme.amber.opacity(0.9)
@@ -64,7 +66,7 @@ struct AIChatView: View {
                                                 DetailView(item: item)
                                             } label: {
                                                 PosterCard(item: item)
-                                                    .frame(width: 110)
+                                                    .frame(width: 118)
                                             }
                                             .buttonStyle(.plain)
                                         }
@@ -75,7 +77,7 @@ struct AIChatView: View {
                                 HStack {
                                     ProgressView().tint(Theme.amber)
                                     Text("Muse 思考中…")
-                                        .font(.caption)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -89,8 +91,9 @@ struct AIChatView: View {
 
                 if apiKey.isEmpty {
                     Text("先在「设置 → AI 助手」填入你的 API 密钥，就能和我聊天了。")
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(Theme.amber)
+                        .lineSpacing(2)
                         .padding(.horizontal)
                 }
 
@@ -105,8 +108,8 @@ struct AIChatView: View {
                                     Task { await send() }
                                 }
                             }
-                            .font(.caption)
-                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 13).padding(.vertical, 8)
                             .background(.ultraThinMaterial, in: Capsule())
                             .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.4)))
                             .buttonStyle(.droplet)
@@ -118,8 +121,9 @@ struct AIChatView: View {
 
                 HStack(spacing: 10) {
                     TextField(voice.listening ? "正在听… \(voice.transcript)" : "问问 Muse…", text: $input)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .font(.body)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 12)
                         .background(.white.opacity(0.07),
                                     in: RoundedRectangle(cornerRadius: 20))
                         .onSubmit { Task { await send() } }
