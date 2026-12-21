@@ -18,6 +18,11 @@ struct PlayerView: View {
     var onEnded: (() -> Void)?
     /// 上一集（助手「上一集」指令用）；无选集上下文时为 nil。
     var onPrevious: (() -> Void)?
+    /// 直播自动换源回调（LivePlayerView 注入）：返回 true 表示
+    /// 已自动切到同频道其他线路，本页不用再走卡顿/失败自救；
+    /// 返回 false（单线路/线路试完）继续原有重连/换核逻辑。
+    var onLiveStall: (() -> Bool)?
+    var onLiveFailure: (() -> Bool)?
 
     @EnvironmentObject private var store: Store
     @State private var player: AVPlayer?
@@ -372,6 +377,8 @@ struct PlayerView: View {
     /// 卡顿分级自救：降码率阶梯保流畅，反复卡给一键换核，
     /// 90 秒顺了自动恢复清晰度（见 StallEscalation）。
     private func handleStall() {
+        // 直播多线路：先给自动换源判定（卡够次数就换线）。
+        if isLive, let onLiveStall, onLiveStall() { return }
         let now = Date()
         stallTimes.append(now)
         stallTimes = stallTimes.filter {
@@ -402,6 +409,9 @@ struct PlayerView: View {
     private func handleFailure(_ kind: PlaybackFailureKind) {
         guard !failureHandled else { return }
         failureHandled = true
+        // 直播多线路：失败立刻自动换线，不等退避重连；
+        // 没线路可换时回调返回 false，继续下面的重连/换核。
+        if isLive, let onLiveFailure, onLiveFailure() { return }
         let current = kernelDecision.choice
         let action = KernelFallbackPlanner.nextAction(
             current: current,

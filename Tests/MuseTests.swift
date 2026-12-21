@@ -842,4 +842,115 @@ extension MuseTests {
         XCTAssertEqual(SubtitleCueLookup.currentText(
             cues: cues, position: 12.5, offsetSeconds: -1), "世界")
     }
+
+    func testLiveLineupNumberingMergesLines() {
+        let channels = [
+            LiveChannel(name: "CCTV-1", group: "央视",
+                        urlString: "https://a.example/1.m3u8", logo: nil),
+            LiveChannel(name: "湖南卫视", group: "卫视",
+                        urlString: "https://a.example/hn.m3u8", logo: nil),
+            // 同组同名第二条线路：合并，不占新编号；重复地址去重。
+            LiveChannel(name: "CCTV-1", group: "央视",
+                        urlString: "https://b.example/1.m3u8", logo: nil),
+            LiveChannel(name: "CCTV-1", group: "央视",
+                        urlString: "https://a.example/1.m3u8", logo: nil),
+            LiveChannel(name: "CCTV-5", group: "央视",
+                        urlString: "https://a.example/5.m3u8", logo: nil),
+        ]
+        let entries = LiveLineup.entries(from: channels)
+        XCTAssertEqual(entries.count, 3)
+        // 分组名排序（卫视 < 央视），组内保持导入顺序，编号 1 起。
+        XCTAssertEqual(entries.map(\.name), ["湖南卫视", "CCTV-1", "CCTV-5"])
+        XCTAssertEqual(entries.map(\.number), [1, 2, 3])
+        XCTAssertEqual(entries[1].lines,
+                       ["https://a.example/1.m3u8",
+                        "https://b.example/1.m3u8"])
+        XCTAssertEqual(LiveLineup.entry(number: 2, in: entries)?.name,
+                       "CCTV-1")
+        XCTAssertNil(LiveLineup.entry(number: 0, in: entries))
+        XCTAssertNil(LiveLineup.entry(number: 4, in: entries))
+        // TXT 多线路格式解析后同样合并。
+        let txt = PlaylistParser.parseTXT(
+            "央视,#genre#\nCCTV-1,https://a.example/1.m3u8#https://b.example/1.m3u8")
+        let txtEntries = LiveLineup.entries(from: txt)
+        XCTAssertEqual(txtEntries.count, 1)
+        XCTAssertEqual(txtEntries[0].lineCount, 2)
+    }
+
+    func testDigitTuningBuffer() {
+        var buffer = DigitTuningBuffer()
+        XCTAssertFalse(buffer.append(0, channelCount: 120)) // 前导零拒绝
+        XCTAssertTrue(buffer.append(1, channelCount: 120))
+        XCTAssertFalse(buffer.isReadyToTune(channelCount: 120))
+        XCTAssertTrue(buffer.append(2, channelCount: 120))
+        // 12 再加一位可能到 120，未确定，不自动跳。
+        XCTAssertFalse(buffer.isReadyToTune(channelCount: 120))
+        XCTAssertTrue(buffer.append(0, channelCount: 120))
+        XCTAssertEqual(buffer.value, 120)
+        XCTAssertTrue(buffer.isReadyToTune(channelCount: 120))
+        XCTAssertFalse(buffer.append(1, channelCount: 120)) // 位数已满
+
+        var small = DigitTuningBuffer()
+        XCTAssertTrue(small.append(5, channelCount: 9))
+        // 共 9 个频道，输 5 已确定，自动跳。
+        XCTAssertTrue(small.isReadyToTune(channelCount: 9))
+        small.deleteLast()
+        XCTAssertNil(small.value)
+
+        var over = DigitTuningBuffer()
+        XCTAssertTrue(over.append(2, channelCount: 15))
+        // 2x 必然超过 15：第二位拒绝，且 2 本身已确定。
+        XCTAssertFalse(over.append(0, channelCount: 15))
+        XCTAssertTrue(over.isReadyToTune(channelCount: 15))
+    }
+
+    func testLiveFailoverPlanner() {
+        let now = Date()
+        // 失败立刻换到下一条没试过的线路。
+        var result = LiveFailoverPlanner.decide(
+            event: .failure, currentLine: 0, lineCount: 3,
+            triedLines: [0], stallTimes: [], now: now)
+        XCTAssertEqual(result.decision, .switchTo(1))
+        // 已试过 0、1，当前在 1 失败 -> 换 2；全试过 -> exhausted。
+        result = LiveFailoverPlanner.decide(
+            event: .failure, currentLine: 1, lineCount: 3,
+            triedLines: [0, 1], stallTimes: [], now: now)
+        XCTAssertEqual(result.decision, .switchTo(2))
+        result = LiveFailoverPlanner.decide(
+            event: .failure, currentLine: 2, lineCount: 3,
+            triedLines: [0, 1, 2], stallTimes: [], now: now)
+        XCTAssertEqual(result.decision, .exhausted)
+        // 单线路失败不换线，交回原有重连逻辑。
+        result = LiveFailoverPlanner.decide(
+            event: .failure, currentLine: 0, lineCount: 1,
+            triedLines: [0], stallTimes: [], now: now)
+        XCTAssertEqual(result.decision, .exhausted)
+
+        // 卡顿：60 秒内第 3 次才换线，旧卡顿出窗口不计数。
+        var stalls: [Date] = []
+        for _ in 0..<2 {
+            result = LiveFailoverPlanner.decide(
+                event: .stall, currentLine: 0, lineCount: 2,
+                triedLines: [0], stallTimes: stalls, now: now)
+            XCTAssertEqual(result.decision, .stay)
+            stalls = result.stallTimes
+        }
+        result = LiveFailoverPlanner.decide(
+            event: .stall, currentLine: 0, lineCount: 2,
+            triedLines: [0], stallTimes: stalls, now: now)
+        XCTAssertEqual(result.decision, .switchTo(1))
+        result = LiveFailoverPlanner.decide(
+            event: .stall, currentLine: 0, lineCount: 2,
+            triedLines: [0],
+            stallTimes: [now.addingTimeInterval(-120),
+                         now.addingTimeInterval(-90)],
+            now: now)
+        XCTAssertEqual(result.decision, .stay)
+        XCTAssertEqual(result.stallTimes.count, 1)
+        // 单线路反复卡顿不换线（走降码率/换核自救）。
+        result = LiveFailoverPlanner.decide(
+            event: .stall, currentLine: 0, lineCount: 1,
+            triedLines: [0], stallTimes: [now, now], now: now)
+        XCTAssertEqual(result.decision, .stay)
+    }
 }
