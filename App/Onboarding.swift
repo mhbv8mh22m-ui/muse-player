@@ -20,7 +20,7 @@ enum Onboarding {
              body: "导入自己的订阅（单仓/多仓），看直播频道，扫码登录网盘，或连家里的 Emby / Jellyfin / Plex。"),
         Page(id: 2, icon: "heart.circle",
              title: "Muse 陪你看",
-             body: "底栏中间就是我：陪看时会随剧情变情绪，也能帮你搜片、推荐、接着上次看。"),
+             body: "只有 Muse One 有我：底栏中间就是我本人，陪看时随剧情变情绪，记得你的口味和看到哪一集——记忆只在这台设备上。搜片、按心情推荐、语音控制播放，不用填 Key 就能用；大模型闲聊才需要你自己的 Key。"),
         Page(id: 3, icon: "checkmark.circle",
              title: "准备好了",
              body: "先去设置里添加你的订阅源或网盘，然后挑一部片子开始吧。"),
