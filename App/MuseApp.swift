@@ -51,6 +51,8 @@ struct MuseApp: App {
             .overlay(alignment: .bottom) {
                 GlassTabBar(tabs: tabs, selection: $selection)
             }
+            // 边缘滑动返回：不用返回键，左边缘右滑回上一页（见 SwipeBack.swift）。
+            .background(SwipeBackEnabler())
             .environmentObject(store)
             .tint(Theme.amber)
             .id(accentColor + appearance + visibleTabs)
