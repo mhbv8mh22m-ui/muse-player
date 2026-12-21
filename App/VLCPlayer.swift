@@ -175,7 +175,7 @@ struct VLCPlayerView: UIViewRepresentable {
 
         func applyTrack(_ command: VLCTrackCommand) {
             guard let player else { return }
-            // VLCKit 4.0 轨道 API：audioTracks/textTracks + selectedExclusively；
+            // VLCKit 4.0 轨道 API：audioTracks/textTracks + isSelectedExclusively；
             // index 是列表位置，-1 = 关闭（deselectAll）。
             switch command.kind {
             case .audio:
@@ -184,7 +184,7 @@ struct VLCPlayerView: UIViewRepresentable {
                 } else if player.audioTracks.indices
                     .contains(Int(command.index)) {
                     player.audioTracks[Int(command.index)]
-                        .selectedExclusively = true
+                        .isSelectedExclusively = true
                 }
             case .subtitle:
                 if command.index < 0 {
@@ -192,7 +192,7 @@ struct VLCPlayerView: UIViewRepresentable {
                 } else if player.textTracks.indices
                     .contains(Int(command.index)) {
                     player.textTracks[Int(command.index)]
-                        .selectedExclusively = true
+                        .isSelectedExclusively = true
                 }
             }
             reportTracks()
