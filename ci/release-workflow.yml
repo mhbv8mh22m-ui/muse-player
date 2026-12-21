@@ -1,0 +1,26 @@
+# 刘杰开好开发者账号后，把这个文件粘贴到仓库的 .github/workflows/release.yml
+# （GitHub App 没有 workflows 权限，Muse 推不了，只能他自己粘贴一次）
+# 前提：仓库 Settings → Secrets and variables → Actions 里已填好
+#   ASC_KEY_ID / ASC_ISSUER_ID / ASC_PRIVATE_KEY / TEAM_ID
+# 然后在 Actions 页手动点 Run workflow，即可云端打包上传 TestFlight。
+name: Release to TestFlight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: testflight-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Archive and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+        run: bash ci/release.sh
