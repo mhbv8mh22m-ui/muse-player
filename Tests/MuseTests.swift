@@ -109,3 +109,36 @@ extension MuseTests {
         XCTAssertEqual(DanmakuParser.parseJSON(Data(json.utf8)).first?.text, "好看")
     }
 }
+
+
+extension MuseTests {
+    func testQRDriveHelpers() throws {
+        // 阿里云盘 bizExt 解析
+        let payload = ["pds_login_result": ["accessToken": "a", "refreshToken": "r",
+                                            "defaultDriveId": "d1", "nickName": "小明"]]
+        let bizExt = try JSONSerialization.data(withJSONObject: payload)
+            .base64EncodedString()
+        let result = QRDriveClient.parseAliyunBizExt(bizExt)
+        XCTAssertEqual(result?["refreshToken"] as? String, "r")
+        XCTAssertEqual(result?["defaultDriveId"] as? String, "d1")
+        // Cookie 合并（__puus 滚动刷新）
+        let merged = QRDriveClient.mergeCookie(
+            "__pus=old; __puus=old2",
+            setCookieHeader: "__puus=new2; Path=/; HttpOnly")
+        XCTAssertTrue(merged.contains("__pus=old"))
+        XCTAssertTrue(merged.contains("__puus=new2"))
+        // 115 状态文案
+        XCTAssertEqual(QRDriveClient.pan115StatusText(2), "登录成功")
+        XCTAssertTrue(QRDriveClient.pan115StatusText(-1).contains("过期"))
+        // 旧版 DriveRecord（无扫码字段）仍可解码
+        let legacy = """
+        [{"id":"00000000-0000-0000-0000-000000000001","name":"旧网盘",
+          "kind":"AList","baseURL":"https://example.com","username":"",
+          "password":"","token":""}]
+        """
+        let records = try JSONDecoder().decode([DriveRecord].self,
+                                               from: Data(legacy.utf8))
+        XCTAssertEqual(records.count, 1)
+        XCTAssertNil(records[0].cookie)
+    }
+}
