@@ -1136,9 +1136,9 @@ struct SettingsView: View {
     @State private var showingAddDrive = false
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
     @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
-    @AppStorage("aiEndpoint") private var aiEndpoint = "https://api.openai.com/v1/chat/completions"
+    @AppStorage("aiEndpoint") private var aiEndpoint = AIModelPreset.recommended.endpoint
     @AppStorage("aiKey") private var aiKey = ""
-    @AppStorage("aiModel") private var aiModel = "gpt-4o-mini"
+    @AppStorage("aiModel") private var aiModel = AIModelPreset.recommended.model
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("accentColor") private var accentColor = "amber"
@@ -2131,8 +2131,44 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            field("接口地址（OpenAI 兼容）", text: $aiEndpoint)
-            SecureField("API 密钥（你自己的，只存本机）", text: $aiKey)
+            // 大模型一键预设：点选自动填地址+模型，只需填自己的 Key。
+            VStack(alignment: .leading, spacing: 8) {
+                Text("大模型").fontWeight(.bold)
+                ForEach(AIModelPreset.all) { preset in
+                    Button {
+                        aiEndpoint = preset.endpoint
+                        aiModel = preset.model
+                    } label: {
+                        HStack {
+                            Text(preset.name).fontWeight(.semibold)
+                            if preset.id == AIModelPreset.recommended.id {
+                                Text("推荐").fontWeight(.bold)
+                                    .foregroundStyle(Theme.amber)
+                            }
+                            Spacer()
+                            if AIModelPreset.matching(
+                                endpoint: aiEndpoint, model: aiModel)?.id
+                                == preset.id {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Theme.amber)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.droplet)
+                }
+                HStack {
+                    Text("自定义").fontWeight(.semibold)
+                    Spacer()
+                    if AIModelPreset.matching(
+                        endpoint: aiEndpoint, model: aiModel) == nil {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(Theme.amber)
+                    }
+                }
+            }
+            field("接口地址", text: $aiEndpoint)
+            SecureField("API Key（你自己的）", text: $aiKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))

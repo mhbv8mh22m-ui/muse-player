@@ -11,9 +11,9 @@ struct AIChatView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var presence = MusePresence.shared
-    @AppStorage("aiEndpoint") private var endpoint = "https://api.openai.com/v1/chat/completions"
+    @AppStorage("aiEndpoint") private var endpoint = AIModelPreset.recommended.endpoint
     @AppStorage("aiKey") private var apiKey = ""
-    @AppStorage("aiModel") private var model = "gpt-4o-mini"
+    @AppStorage("aiModel") private var model = AIModelPreset.recommended.model
     @AppStorage("aiVoiceReply") private var voiceReply = false
     @AppStorage("aiMemory") private var aiMemory = ""
     @AppStorage("aiChatHistory") private var chatHistoryRaw = ""

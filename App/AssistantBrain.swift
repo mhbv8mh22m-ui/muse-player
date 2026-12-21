@@ -972,3 +972,34 @@ enum AssistantIdentity {
         return value.trimmingCharacters(in: .whitespaces)
     }
 }
+
+// MARK: - 大模型一键预设（只填地址+模型，Key 用户自备，不内置）
+
+struct AIModelPreset: Identifiable, Equatable {
+    var id: String
+    var name: String
+    var endpoint: String
+    var model: String
+
+    /// 各家 OpenAI 兼容端点；默认推荐 DeepSeek。
+    static let all: [AIModelPreset] = [
+        AIModelPreset(id: "deepseek", name: "DeepSeek",
+                      endpoint: "https://api.deepseek.com/chat/completions",
+                      model: "deepseek-chat"),
+        AIModelPreset(id: "qwen", name: "通义千问 Qwen",
+                      endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                      model: "qwen-plus"),
+        AIModelPreset(id: "openai", name: "GPT-4o mini",
+                      endpoint: "https://api.openai.com/v1/chat/completions",
+                      model: "gpt-4o-mini"),
+        AIModelPreset(id: "gemini", name: "Gemini Flash",
+                      endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                      model: "gemini-2.0-flash"),
+    ]
+
+    static var recommended: AIModelPreset { all[0] }
+
+    static func matching(endpoint: String, model: String) -> AIModelPreset? {
+        all.first { $0.endpoint == endpoint && $0.model == model }
+    }
+}

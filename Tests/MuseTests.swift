@@ -490,3 +490,21 @@ extension MuseTests {
             in: "这部电影真好看", name: "Muse One"))
     }
 }
+
+extension MuseTests {
+    func testAIModelPresets() {
+        XCTAssertEqual(AIModelPreset.recommended.id, "deepseek")
+        XCTAssertEqual(AIModelPreset.recommended.endpoint,
+                       "https://api.deepseek.com/chat/completions")
+        XCTAssertEqual(AIModelPreset.all.count, 4)
+        for preset in AIModelPreset.all {
+            XCTAssertTrue(preset.endpoint.hasPrefix("https://"))
+            XCTAssertFalse(preset.model.isEmpty)
+            XCTAssertEqual(AIModelPreset.matching(
+                endpoint: preset.endpoint, model: preset.model), preset)
+        }
+        XCTAssertNil(AIModelPreset.matching(
+            endpoint: "https://example.com/v1/chat/completions",
+            model: "custom"))
+    }
+}
