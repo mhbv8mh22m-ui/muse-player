@@ -2021,10 +2021,6 @@ struct SettingsView: View {
                     store.history.isEmpty ? "暂无记录" : "\(store.history.count) 条") {
                 PlaybackHistoryView()
             }
-            if let latest = store.history.first {
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
         }
     }
 
@@ -2035,7 +2031,6 @@ struct SettingsView: View {
                 Label("仅 Wi-Fi 下缓存", systemImage: "wifi")
             }
             .tint(Theme.amber)
-                .foregroundStyle(.secondary)
             HStack {
                 Label("缓存大小", systemImage: "internaldrive")
                 Spacer()
