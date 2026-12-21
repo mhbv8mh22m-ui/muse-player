@@ -73,7 +73,7 @@ struct DiscoverView: View {
                             .lineLimit(1)
                             .padding(.horizontal, 10).padding(.vertical, 7)
                             .background(layout == value
-                                        ? Theme.amber : Color.white.opacity(0.1),
+                                        ? Theme.amber : Color.black.opacity(0.05),
                                         in: Capsule())
                             .foregroundStyle(layout == value ? .black : .primary)
                             .buttonStyle(.droplet)
@@ -239,7 +239,7 @@ struct DiscoverView: View {
                             Circle()
                                 .fill(index == posterPage
                                       ? Theme.amber
-                                      : Color.white.opacity(0.3))
+                                      : Color.black.opacity(0.18))
                                 .frame(width: 7, height: 7)
                         }
                         .buttonStyle(.plain)

@@ -25,7 +25,7 @@ final class CloudSyncManager: ObservableObject {
     static let storeKeys = ["favorites", "history", "favoriteChannels"]
     /// 非敏感偏好键（UserDefaults 原生类型）。
     static let preferenceKeys = [
-        "appearance", "accentColor", "glassIntensity", "uiStyle",
+        "appearanceV2", "accentColor", "glassIntensity", "uiStyle",
         "visibleTabs", "playbackRate", "playbackKernel",
         "skipIntroSeconds", "skipOutroSeconds",
         "companionMode", "companionWhisper", "aiVoiceReply",

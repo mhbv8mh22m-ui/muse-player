@@ -28,15 +28,17 @@ enum Theme {
         default: return Color(red: 0.95, green: 0.45, blue: 0.10)
         }
     }
+    /// 2.0 基调：白底简约（默认）；深色影院仍可在设置里选。
     static var isLight: Bool {
-        UserDefaults.standard.string(forKey: "appearance") == "light"
+        (UserDefaults.standard.string(forKey: "appearanceV2")
+            ?? "light") != "dark"
     }
     static var background: LinearGradient {
         if isLight {
             return LinearGradient(
-                colors: [Color(red: 0.99, green: 0.97, blue: 0.94),
-                         Color(red: 0.96, green: 0.94, blue: 0.92),
-                         Color.white],
+                colors: [Color.white,
+                         Color(red: 0.985, green: 0.98, blue: 0.965),
+                         Color(red: 0.96, green: 0.955, blue: 0.94)],
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
         }
@@ -59,18 +61,21 @@ extension View {
         let intensity = UserDefaults.standard.double(forKey: "glassIntensity")
         let material: Material = intensity < 0.33 ? .ultraThinMaterial
             : intensity < 0.66 ? .thinMaterial : .regularMaterial
-        return background(material,
-                   in: RoundedRectangle(cornerRadius: cornerRadius))
-        .opacity(0.75 + intensity * 0.25)
+        return background(
+            Theme.isLight ? AnyShapeStyle(Color.white)
+                          : AnyShapeStyle(material),
+            in: RoundedRectangle(cornerRadius: cornerRadius))
+        .opacity(Theme.isLight ? 1 : 0.75 + intensity * 0.25)
         .overlay(RoundedRectangle(cornerRadius: cornerRadius)
             .strokeBorder(
                 LinearGradient(colors: [Theme.amber.opacity(0.55),
-                                        .white.opacity(0.08),
+                                        Color.black.opacity(0.05),
                                         Theme.amber.opacity(0.25)],
                                startPoint: .topLeading,
                                endPoint: .bottomTrailing),
                 lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        .shadow(color: .black.opacity(Theme.isLight ? 0.08 : 0.35),
+                radius: Theme.isLight ? 10 : 14, y: 4)
     }
 
     /// 刘杰要求「字体大点」：把 Dynamic Type 抬高一档作为下限
@@ -91,12 +96,14 @@ extension View {
             ZStack {
                 Theme.background
                 Circle()
-                    .fill(Theme.amber.opacity(0.20))
+                    .fill(Theme.amber.opacity(
+                        Theme.isLight ? 0.10 : 0.20))
                     .frame(width: 340, height: 340)
                     .blur(radius: 90)
                     .offset(x: -140, y: -260)
                 Circle()
-                    .fill(Theme.amberDeep.opacity(0.16))
+                    .fill(Theme.amberDeep.opacity(
+                        Theme.isLight ? 0.07 : 0.16))
                     .frame(width: 300, height: 300)
                     .blur(radius: 90)
                     .offset(x: 160, y: 300)
@@ -280,8 +287,8 @@ struct PosterCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .allowsHitTesting(false)
             }
-            .shadow(color: Theme.amber.opacity(0.45), radius: 20, y: 10)
-            .shadow(color: .black.opacity(0.65), radius: 12, y: 6)
+            .shadow(color: Theme.amber.opacity(0.28), radius: 14, y: 8)
+            .shadow(color: .black.opacity(0.16), radius: 10, y: 5)
             .overlay(alignment: .topTrailing) {
                 if let score = item.score, !score.isEmpty, score != "0.0" {
                     Text(score)
@@ -364,11 +371,11 @@ struct EmptyHint: View {
     }
 }
 
-// MARK: - Watch Now（2.0 影院感首页）
+// MARK: - Watch Now（2.0 白底简约首页）
 //
-// 大海报占满首屏，背景氛围色随海报主色走（取不到色时按片名
-// 兜底），「今晚看这个」一键定片开播——结合显式偏好与收藏/
-// 历史口味，理由只留一行主字。换一部，背景跟着换。
+// 白底简约、大字体只留主字；大 ONE + 探头 Muse 做视觉钩子，
+// 大海报 + 海报主色轻染背景，「今晚看这个」一键定片开播，
+// 助手好奇入口紧随其后。换一部，背景轻染跟着换。
 
 struct NowView: View {
     @EnvironmentObject private var store: Store
@@ -501,10 +508,10 @@ struct NowView: View {
                                     }
                                     .padding(.vertical, 14)
                                     .padding(.horizontal, 16)
-                                    .background(.white.opacity(0.06),
+                                    .background(Color.black.opacity(0.04),
                                                 in: RoundedRectangle(cornerRadius: 16))
                                     .overlay(RoundedRectangle(cornerRadius: 16)
-                                        .strokeBorder(.white.opacity(0.08)))
+                                        .strokeBorder(Color.black.opacity(0.05)))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -530,132 +537,222 @@ struct NowView: View {
         }
     }
 
-    /// 背景随海报变色：主色氛围渐变 + 两团同色光晕，切换时平滑过渡。
+    /// 白底 + 海报主色轻染：顶部一层淡淡的海报色，往下回到纯白，
+    /// 换一部颜色跟着换，但始终清爽、大字清楚。
     private var ambienceBackground: some View {
         ZStack {
+            Color.white
             LinearGradient(
-                colors: [ambience.color,
-                         ambience.scaled(0.45).color,
-                         Color.black],
-                startPoint: .top, endPoint: .bottom)
+                colors: [ambience.scaled(1.7).color.opacity(0.32),
+                         ambience.scaled(1.7).color.opacity(0.10),
+                         Color.white],
+                startPoint: .top, endPoint: .center)
             Circle()
-                .fill(ambience.scaled(1.5).color.opacity(0.55))
-                .frame(width: 380, height: 380)
-                .blur(radius: 100)
-                .offset(x: -130, y: -280)
-            Circle()
-                .fill(ambience.color.opacity(0.35))
-                .frame(width: 320, height: 320)
-                .blur(radius: 100)
-                .offset(x: 170, y: 320)
+                .fill(ambience.scaled(1.7).color.opacity(0.20))
+                .frame(width: 360, height: 360)
+                .blur(radius: 90)
+                .offset(x: 150, y: -300)
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.7), value: ambience)
     }
 
-    @ViewBuilder
-    private var heroSection: some View {
-        if let pick = featured {
-            VStack(alignment: .leading, spacing: 14) {
-                ZStack(alignment: .bottomLeading) {
-                    if let pic = pick.item.pic, let picURL = URL(string: pic) {
-                        AsyncImage(url: picURL) { image in
-                            image.resizable()
-                                .aspectRatio(16 / 10, contentMode: .fill)
-                        } placeholder: {
-                            ambience.color.opacity(0.6)
-                                .aspectRatio(16 / 10, contentMode: .fill)
-                        }
-                    } else {
-                        LinearGradient(
-                            colors: [ambience.scaled(1.6).color,
-                                     ambience.scaled(0.5).color],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing)
-                            .aspectRatio(16 / 10, contentMode: .fill)
-                    }
-                    LinearGradient(
-                        colors: [.clear, .black.opacity(0.88)],
-                        startPoint: .center, endPoint: .bottom)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("今晚看这个")
-                            .font(.headline)
-                            .foregroundStyle(Theme.amber)
-                        Text(pick.item.title)
-                            .font(.largeTitle.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                        Text(TonightPick.reasonText(pick))
-                            .font(.body)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .lineLimit(2)
-                    }
-                    .padding(22)
+    /// 视觉钩子：大 ONE + 从 O 后探头的 Muse + 一句好奇话。
+    /// 只留主字，第一眼就知道这不是普通播放器。
+    private var oneHeader: some View {
+        HStack(alignment: .center, spacing: 14) {
+            ZStack(alignment: .topTrailing) {
+                Text("ONE")
+                    .font(.system(size: 64, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(.black)
+                    .kerning(2)
+                AvatarVideoView(fixedMood: MuseMood.playing.rawValue)
+                    .frame(width: 46, height: 46)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber, lineWidth: 2.5))
+                    .shadow(color: Theme.amber.opacity(0.45), radius: 8)
+                    .offset(x: 16, y: -14)
+                    .rotationEffect(.degrees(8))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("今晚，看点不一样的？")
+                    .font(.title3.bold())
+                    .foregroundStyle(.black)
+                Text("Muse 陪你挑、陪你看")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal)
+        .padding(.top, 6)
+    }
+
+    /// 助手优势入口：好奇 chips 点进去直接开聊（自动发送）。
+    private var assistantHook: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                    .frame(width: 40, height: 40)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber.opacity(0.8), lineWidth: 2))
+                Text("问 Muse")
+                    .font(.title3.bold())
+                    .foregroundStyle(.black)
+                Spacer()
+                NavigationLink {
+                    AIChatView().environmentObject(store)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 24))
-                .overlay(RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(ambience.scaled(1.7).color.opacity(0.55),
-                                  lineWidth: 1.5))
-                .shadow(color: ambience.color.opacity(0.65),
-                        radius: 26, y: 12)
-                .animation(.easeInOut(duration: 0.5), value: pick.item.id)
-
-                HStack(spacing: 12) {
-                    NavigationLink {
-                        tonightDestination(pick.item)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "play.fill")
-                            Text("今晚看这个").fontWeight(.bold)
-                        }
-                        .font(.title3)
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
-                        .background(Theme.amberGradient,
-                                    in: RoundedRectangle(cornerRadius: 16))
-                        .shadow(color: Theme.amber.opacity(0.5), radius: 14)
-                    }
-                    .buttonStyle(.droplet)
-
-                    if tonightPicks.count > 1 {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.45)) {
-                                heroIndex += 1
-                            }
+                .buttonStyle(.plain)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(["今晚看什么", "四个人聚会两小时想笑一下",
+                             "前情回顾", "你记得我什么"], id: \.self) { chip in
+                        NavigationLink {
+                            AIChatView(initialPrompt: chip)
+                                .environmentObject(store)
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                Text("换一部").fontWeight(.semibold)
-                            }
-                            .font(.title3)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 15)
-                            .background(.white.opacity(0.14),
-                                        in: RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16)
-                                .strokeBorder(.white.opacity(0.25)))
+                            Text(chip)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(Color.black.opacity(0.04),
+                                            in: Capsule())
+                                .overlay(Capsule().strokeBorder(
+                                    Theme.amber.opacity(0.55)))
                         }
                         .buttonStyle(.droplet)
                     }
                 }
             }
-            .padding(.horizontal)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Image("Logo")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: 420)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("今晚看这个")
-                    .font(.largeTitle.bold())
-                Text("收藏或看过几部之后，我结合你的偏好替你定今晚这一部。")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+        }
+        .padding(18)
+        .background(Color.white,
+                    in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22)
+            .strokeBorder(Color.black.opacity(0.06)))
+        .shadow(color: .black.opacity(0.07), radius: 14, y: 6)
+        .padding(.horizontal)
+    }
+
+    @ViewBuilder
+    private var heroSection: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            oneHeader
+            if let pick = featured {
+                VStack(alignment: .leading, spacing: 14) {
+                    ZStack(alignment: .bottomLeading) {
+                        if let pic = pick.item.pic,
+                           let picURL = URL(string: pic) {
+                            AsyncImage(url: picURL) { image in
+                                image.resizable()
+                                    .aspectRatio(16 / 10, contentMode: .fill)
+                            } placeholder: {
+                                ambience.scaled(1.7).color.opacity(0.35)
+                                    .aspectRatio(16 / 10, contentMode: .fill)
+                            }
+                        } else {
+                            LinearGradient(
+                                colors: [ambience.scaled(1.7).color,
+                                         ambience.scaled(1.1).color],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing)
+                                .aspectRatio(16 / 10, contentMode: .fill)
+                        }
+                        Text("今晚看这个")
+                            .font(.headline)
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Theme.amberGradient, in: Capsule())
+                            .padding(16)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 24))
+                    .overlay(RoundedRectangle(cornerRadius: 24)
+                        .strokeBorder(Color.black.opacity(0.06)))
+                    .shadow(color: ambience.color.opacity(0.35),
+                            radius: 22, y: 10)
+                    .animation(.easeInOut(duration: 0.5),
+                               value: pick.item.id)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(pick.item.title)
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(.black)
+                            .lineLimit(2)
+                        Text(TonightPick.reasonText(pick))
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+
+                    HStack(spacing: 12) {
+                        NavigationLink {
+                            tonightDestination(pick.item)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("今晚看这个").fontWeight(.bold)
+                            }
+                            .font(.title3)
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 15)
+                            .background(Theme.amberGradient,
+                                        in: RoundedRectangle(cornerRadius: 16))
+                            .shadow(color: Theme.amber.opacity(0.4),
+                                    radius: 12)
+                        }
+                        .buttonStyle(.droplet)
+
+                        if tonightPicks.count > 1 {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.45)) {
+                                    heroIndex += 1
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName:
+                                        "arrow.triangle.2.circlepath")
+                                    Text("换一部").fontWeight(.semibold)
+                                }
+                                .font(.title3)
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 15)
+                                .background(Color.white,
+                                            in: RoundedRectangle(
+                                                cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16)
+                                    .strokeBorder(
+                                        Color.black.opacity(0.12)))
+                            }
+                            .buttonStyle(.droplet)
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("今晚看这个")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.black)
+                    Text("收藏或看过几部之后，我结合你的偏好替你定今晚这一部。")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal)
             }
-            .padding(.horizontal)
+            assistantHook
         }
     }
 
@@ -801,7 +898,7 @@ struct CatalogView: View {
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 15).padding(.vertical, 8)
         .background(selectedCategory == id ? AnyShapeStyle(Theme.amberGradient)
-                                           : AnyShapeStyle(.white.opacity(0.08)),
+                                           : AnyShapeStyle(Color.black.opacity(0.05)),
                     in: Capsule())
         .foregroundStyle(selectedCategory == id ? .black : .primary)
         .buttonStyle(.droplet)
@@ -858,7 +955,7 @@ struct EpisodeChip: View {
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(focused ? Theme.amber
                               : watched ? Theme.amber.opacity(0.6)
-                              : .white.opacity(0.10),
+                              : Color.black.opacity(0.05),
                               lineWidth: focused ? 2 : 1))
             #if os(tvOS)
             .scaleEffect(focused ? 1.07 : 1)
@@ -885,7 +982,7 @@ struct DetailView: View {
                     AsyncImage(url: picURL) { image in
                         image.resizable().aspectRatio(16 / 9, contentMode: .fill)
                     } placeholder: {
-                        Color.white.opacity(0.06).aspectRatio(16 / 9, contentMode: .fill)
+                        Color.black.opacity(0.05).aspectRatio(16 / 9, contentMode: .fill)
                     }
                     .frame(maxWidth: .infinity)
                     .clipped()
@@ -893,7 +990,7 @@ struct DetailView: View {
                                             startPoint: .center, endPoint: .bottom))
                     .clipShape(RoundedRectangle(cornerRadius: 20))
                     .overlay(RoundedRectangle(cornerRadius: 20)
-                        .strokeBorder(.white.opacity(0.12)))
+                        .strokeBorder(Color.black.opacity(0.08)))
                 }
                 HStack(alignment: .top, spacing: 16) {
                     AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
@@ -1289,7 +1386,7 @@ struct SettingsView: View {
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = AIModelPreset.recommended.model
     @AppStorage("playbackKernel") private var kernel = "auto"
-    @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("appearanceV2") private var appearance = "light"
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
@@ -1443,7 +1540,7 @@ struct SettingsView: View {
     }
 
     private var interfaceSummary: String {
-        let mode = appearance == "light" ? "浅色"
+        let mode = appearance == "light" ? "白底简约"
             : appearance == "auto" ? "跟随系统" : "深色影院"
         let tabs = visibleTabs.split(separator: ",").count
         return "\(mode) · 玻璃 \(Int(glassIntensity * 100))% · 底部栏 \(tabs) 项 · 大字体"
@@ -1618,7 +1715,7 @@ struct SettingsView: View {
             .textInputAutocapitalization(.never)
             #endif
             .padding(.horizontal, 13).padding(.vertical, 12)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func amberButton(_ title: String, disabled: Bool,
@@ -1870,8 +1967,8 @@ struct SettingsView: View {
         card("发现") {
             SecureField("TMDB API 密钥", text: $tmdbKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
+                .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.05)))
         }
     }
 
@@ -1883,8 +1980,8 @@ struct SettingsView: View {
                 Text("外观模式")
                 Spacer()
                 Picker("", selection: $appearance) {
+                    Text("白底简约").tag("light")
                     Text("深色影院").tag("dark")
-                    Text("浅色").tag("light")
                     Text("跟随系统").tag("auto")
                 }
                 .pickerStyle(.menu)
@@ -1910,8 +2007,8 @@ struct SettingsView: View {
                 Text("界面风格")
                 Spacer()
                 Picker("", selection: $uiStyle) {
-                    Text("液态玻璃").tag("glass")
-                    Text("深色影院").tag("cinema")
+                    Text("白底简约").tag("glass")
+                    Text("影院氛围").tag("cinema")
                     Text("科技霓虹").tag("tech")
                 }
                 .pickerStyle(.menu)
@@ -2104,7 +2201,7 @@ struct SettingsView: View {
         card("字幕与音轨") {
             SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(.white.opacity(0.06),
+                .background(Color.black.opacity(0.04),
                             in: RoundedRectangle(cornerRadius: 12))
             Divider().opacity(0.3)
         }
@@ -2244,7 +2341,7 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     TextField("默认 Muse One", text: $nameDraft)
                         .padding(.horizontal, 13).padding(.vertical, 11)
-                        .background(.white.opacity(0.06),
+                        .background(Color.black.opacity(0.04),
                                     in: RoundedRectangle(cornerRadius: 10))
                     Button("保存") {
                         assistantName = AssistantIdentity.sanitize(nameDraft)
@@ -2319,8 +2416,8 @@ struct SettingsView: View {
             field("接口地址", text: $aiEndpoint)
             SecureField("API Key（你自己的）", text: $aiKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
+                .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.05)))
             field("模型", text: $aiModel)
             Divider().opacity(0.3)
             VStack(alignment: .leading, spacing: 6) {
@@ -2573,14 +2670,14 @@ private struct HistoryRow: View {
             AsyncImage(url: url) { image in
                 image.resizable().aspectRatio(contentMode: .fill)
             } placeholder: {
-                Color.white.opacity(0.06)
+                Color.black.opacity(0.05)
             }
             .frame(width: 46, height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 8))
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.white.opacity(0.06))
+                    .fill(Color.black.opacity(0.05))
                 Image(systemName: "play.rectangle")
                     .foregroundStyle(Theme.amber)
             }

@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct MuseApp: App {
     @StateObject private var store = Store()
-    @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("appearanceV2") private var appearance = "light"
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now

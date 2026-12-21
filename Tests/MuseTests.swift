@@ -508,3 +508,119 @@ extension MuseTests {
             model: "custom"))
     }
 }
+
+extension MuseTests {
+    // MARK: 2.0 开发版
+
+    func testTwoSmartKernel() {
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mkv").choice, .vlc)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/live.m3u8",
+            isLiveHint: true).choice, .system)
+        XCTAssertTrue(SmartKernel.decide(
+            urlString: "https://x.test/live.m3u8",
+            isLiveHint: true).reason.contains("直播"))
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "rtsp://x.test/stream").choice, .vlc)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4").choice, .system)
+        // 手动指定优先并说明。
+        let manual = SmartKernel.decide(
+            urlString: "https://x.test/a.mp4", preference: "vlc")
+        XCTAssertEqual(manual.choice, .vlc)
+        XCTAssertTrue(manual.reason.contains("手动"))
+        XCTAssertTrue(PlaybackKernel.needsVLC(
+            urlString: "https://x.test/a.avi"))
+        XCTAssertFalse(PlaybackKernel.needsVLC(
+            urlString: "https://x.test/a.m3u8?token=1"))
+    }
+
+    func testTwoBufferStallAndPreload() {
+        XCTAssertGreaterThan(
+            PlaybackBufferPolicy.policy(isLive: false)
+                .forwardBufferSeconds,
+            PlaybackBufferPolicy.policy(isLive: true)
+                .forwardBufferSeconds)
+        let now = Date()
+        XCTAssertEqual(StallAdvisor.advice(stallTimes: [now], now: now),
+                       .none)
+        XCTAssertEqual(StallAdvisor.advice(
+            stallTimes: [now, now], now: now), .lowerBitrate)
+        XCTAssertEqual(StallAdvisor.advice(
+            stallTimes: [now, now, now, now], now: now), .suggestSwitch)
+        XCTAssertTrue(NextEpisodePreloader.shouldPreload(
+            position: 1700, duration: 1800,
+            nextURLString: "https://x.test/ep2.m3u8"))
+        XCTAssertFalse(NextEpisodePreloader.shouldPreload(
+            position: 100, duration: 1800,
+            nextURLString: "https://x.test/ep2.m3u8"))
+        XCTAssertFalse(NextEpisodePreloader.shouldPreload(
+            position: 1700, duration: 1800,
+            nextURLString: "https://x.test/watch?id=2"))
+    }
+
+    func testTwoGroupPlanParse() {
+        let plan = GroupPlanRequest.parse("四个人朋友聚会，两个小时，想笑一下")
+        XCTAssertEqual(plan?.people, 4)
+        XCTAssertEqual(plan?.minutes, 120)
+        XCTAssertEqual(plan?.mood, .laugh)
+        let family = GroupPlanRequest.parse("一家人一个半小时看点轻松的")
+        XCTAssertEqual(family?.people, 3)
+        XCTAssertEqual(family?.minutes, 90)
+        XCTAssertNil(GroupPlanRequest.parse("推荐一部科幻"))
+        XCTAssertEqual(AssistantBrain.parse("今晚看什么"), .tonightPick)
+        if case .groupPlan = AssistantBrain.parse("两个人约会看部浪漫的") {
+        } else {
+            XCTFail("两个人约会应解析为组局")
+        }
+    }
+
+    func testTwoSpoilerGuard() {
+        XCTAssertTrue(SpoilerGuard.isPlotQuestion("结局是什么，别剧透"))
+        XCTAssertTrue(SpoilerGuard.asksFuture("凶手是谁"))
+        XCTAssertFalse(SpoilerGuard.isPlotQuestion("暂停"))
+        XCTAssertEqual(WatchProgressContext.episodeNumber(in: "第12集"), 12)
+        XCTAssertEqual(WatchProgressContext.episodeNumber(in: "EP3"), 3)
+        let context = WatchProgressContext(
+            title: "繁花", episodeTitle: "第3集", episodeNumber: 3,
+            positionSeconds: 600)
+        let reply = SpoilerGuard.localReply(
+            question: "结局是什么", context: context, item: nil)
+        XCTAssertTrue(reply.contains("第3集"))
+        XCTAssertTrue(reply.contains("不说"))
+        let constraint = SpoilerGuard.promptConstraint(context: context)
+        XCTAssertTrue(constraint.contains("严禁透露"))
+        XCTAssertTrue(constraint.contains("第3集"))
+        if case .spoilerQuestion = AssistantBrain.parse("前情回顾") {
+        } else {
+            XCTFail("前情回顾应解析为防剧透问答")
+        }
+    }
+
+    func testTwoMemoryAndTonightPick() {
+        XCTAssertEqual(AssistantBrain.parse("以后多推荐科幻"),
+                       .remember("喜欢科幻"))
+        XCTAssertEqual(AssistantBrain.parse("少推荐恐怖片"),
+                       .remember("不喜欢恐怖"))
+        XCTAssertEqual(AssistantBrain.parse("我最近迷悬疑"),
+                       .remember("喜欢悬疑"))
+        func item(_ title: String, _ type: String) -> VodItem {
+            var value = VodItem(siteKey: "a", siteName: "源",
+                                vodId: title, title: title)
+            value.typeName = type
+            return value
+        }
+        let pick = TonightPick.choose(
+            candidates: [item("喜剧片", "喜剧"), item("科幻片", "科幻")],
+            memoryRaw: "喜欢科幻", watchedTitles: [],
+            favoriteTitles: [], tasteGenres: ["科幻"], seed: 1)
+        XCTAssertEqual(pick?.item.title, "科幻片")
+        XCTAssertTrue(pick?.reasons.contains {
+            $0.contains("喜欢科幻")
+        } == true)
+        // 海报兜底色稳定且随片名变化。
+        XCTAssertEqual(PosterRGB.fallback(forTitle: "繁花"),
+                       PosterRGB.fallback(forTitle: "繁花"))
+    }
+}

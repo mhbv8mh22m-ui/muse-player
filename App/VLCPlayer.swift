@@ -11,6 +11,7 @@ struct VLCPlayerView: UIViewRepresentable {
     var rate: Double = 1.0
     /// 音频首选语言（设置页）：VLC 按此自动选音轨。
     var preferredAudioLanguage: String = "default"
+    var isLive: Bool = false
     var onEnded: (() -> Void)?
     /// 助手播放指令（暂停/继续/快进/倍速），seq 变化时执行一次。
     var command: PlayerCommandEnvelope?
@@ -33,6 +34,11 @@ struct VLCPlayerView: UIViewRepresentable {
                 for (key, value) in headers {
                     media.addOption(":http-\(key.lowercased())=\(value)")
                 }
+                // 2.0 缓冲：直播小缓存保延迟，点播大缓存抗抖动。
+                let cache = PlaybackBufferPolicy.policy(isLive: isLive)
+                    .vlcCacheMillis
+                media.addOption(":network-caching=\(cache)")
+                media.addOption(":http-reconnect=true")
                 if let codes = vlcAudioLanguageCodes {
                     media.addOption(":audio-language=\(codes)")
                 }
@@ -107,6 +113,7 @@ struct VLCPlayerView: View {
     var headers: [String: String] = [:]
     var rate: Double = 1.0
     var preferredAudioLanguage: String = "default"
+    var isLive: Bool = false
     var onEnded: (() -> Void)?
     var command: PlayerCommandEnvelope?
     var body: some View {
@@ -117,11 +124,8 @@ struct VLCPlayerView: View {
 #endif
 
 enum PlaybackKernel {
-    /// Formats AVPlayer cannot play -> route to VLC automatically.
+    /// 2.0 智能选核的兼容入口（判定与说明见 SmartKernel）。
     static func needsVLC(urlString: String) -> Bool {
-        let lower = urlString.lowercased()
-        let exts = [".mkv", ".avi", ".rmvb", ".rm", ".flv", ".wmv",
-                    ".ts", ".vob", ".mpg", ".mpeg", ".3gp", ".f4v"]
-        return exts.contains { lower.contains($0) }
+        SmartKernel.decide(urlString: urlString).choice == .vlc
     }
 }
