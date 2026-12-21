@@ -10,6 +10,11 @@ import SwiftUI
 enum DriveKind: String, Codable, CaseIterable {
     case alist = "AList"
     case webdav = "WebDAV"
+    case aliyun = "阿里云盘"
+    case quark = "夸克网盘"
+    case pan115 = "115网盘"
+
+    var isQRLogin: Bool { self == .aliyun || self == .quark || self == .pan115 }
 }
 
 struct DriveRecord: Codable, Identifiable, Hashable {
@@ -20,6 +25,10 @@ struct DriveRecord: Codable, Identifiable, Hashable {
     var username: String = ""
     var password: String = ""
     var token: String = ""
+    // 扫码登录凭据（可选字段，兼容旧版本已保存的记录）
+    var cookie: String?
+    var refreshToken: String?
+    var driveId: String?
 }
 
 struct DriveItem: Identifiable, Hashable {
@@ -27,6 +36,7 @@ struct DriveItem: Identifiable, Hashable {
     var path: String
     var isDirectory: Bool
     var size: Int64 = 0
+    var pickCode: String? = nil
 
     var id: String { path }
 
@@ -47,6 +57,8 @@ enum DriveClient {
         switch drive.kind {
         case .alist: return try await alistList(drive, path: path)
         case .webdav: return try await webdavList(drive, path: path)
+        case .aliyun, .quark, .pan115:
+            return try await QRDriveClient.list(drive, path: path)
         }
     }
 
@@ -60,6 +72,8 @@ enum DriveClient {
             let url = drive.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 + item.path
             return (url, ["Authorization": basicAuth(drive)])
+        case .aliyun, .quark, .pan115:
+            return try await QRDriveClient.playInfo(drive, item: item)
         }
     }
 
@@ -204,6 +218,7 @@ enum WebDAVParser {
 struct DriveListView: View {
     @EnvironmentObject private var store: Store
     @State private var showingAdd = false
+    @State private var showingQRLogin = false
 
     var body: some View {
         NavigationStack {
@@ -212,9 +227,28 @@ struct DriveListView: View {
                     if store.drives.isEmpty {
                         EmptyHint(
                             title: "还没有网盘",
-                            message: "添加 AList 或 WebDAV 网盘后就能浏览和播放里面的视频。AList 可以挂载夸克、UC、阿里云盘、115 等网盘。"
+                            message: "阿里云盘、夸克、115 可直接扫码登录；也可添加 AList 或 WebDAV 网盘浏览播放里面的视频。"
                         )
                     }
+                    Button {
+                        showingQRLogin = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "qrcode.viewfinder")
+                            Text("扫码登录网盘（阿里云盘 / 夸克 / 115）")
+                                .fontWeight(.semibold)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.bold())
+                        }
+                        .foregroundStyle(Theme.amber)
+                        .padding(14)
+                        .background(.white.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(Theme.amber.opacity(0.35)))
+                    }
+                    .buttonStyle(.droplet)
                     ForEach(store.drives) { drive in
                         NavigationLink {
                             DriveBrowseView(drive: drive, path: "/")
@@ -229,7 +263,9 @@ struct DriveListView: View {
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(drive.name).font(.headline)
-                                    Text("\(drive.kind.rawValue) · \(drive.baseURL)")
+                                    Text(drive.kind.isQRLogin
+                                         ? "\(drive.kind.rawValue) · 扫码登录"
+                                         : "\(drive.kind.rawValue) · \(drive.baseURL)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -271,6 +307,9 @@ struct DriveListView: View {
             .sheet(isPresented: $showingAdd) {
                 AddDriveView()
             }
+            .sheet(isPresented: $showingQRLogin) {
+                NavigationStack { QRDriveLoginView() }
+            }
         }
     }
 }
@@ -291,7 +330,7 @@ struct AddDriveView: View {
             Form {
                 Section("类型") {
                     Picker("类型", selection: $kind) {
-                        ForEach(DriveKind.allCases, id: \.self) { value in
+                        ForEach([DriveKind.alist, .webdav], id: \.self) { value in
                             Text(value.rawValue).tag(value)
                         }
                     }
@@ -320,7 +359,7 @@ struct AddDriveView: View {
                     }
                 }
                 Section {
-                    Text("账号密码只保存在本机。AList 可挂载夸克、UC、阿里云盘、115 等网盘，在 AList 后台添加存储后，这里就能浏览播放。")
+                    Text("账号密码只保存在本机。阿里云盘、夸克、115 也可在网盘页直接扫码登录；AList 可挂载更多网盘。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -364,6 +403,7 @@ struct AddDriveView: View {
 struct DriveBrowseView: View {
     let drive: DriveRecord
     let path: String
+    var title: String? = nil
 
     @State private var items: [DriveItem] = []
     @State private var errorText: String?
@@ -384,7 +424,7 @@ struct DriveBrowseView: View {
             ForEach(items) { item in
                 if item.isDirectory {
                     NavigationLink {
-                        DriveBrowseView(drive: drive, path: item.path)
+                        DriveBrowseView(drive: drive, path: item.path, title: item.name)
                     } label: {
                         row(item, icon: "folder.fill", tint: Theme.amber)
                     }
@@ -406,7 +446,7 @@ struct DriveBrowseView: View {
         .scrollContentBackground(.hidden)
         #endif
         .cinemaBackground()
-        .navigationTitle(path == "/" ? drive.name : (path as NSString).lastPathComponent)
+        .navigationTitle(title ?? (path == "/" ? drive.name : (path as NSString).lastPathComponent))
         .task { await load() }
     }
 
