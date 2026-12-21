@@ -1,7 +1,7 @@
 import Foundation
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case now, sources, live, search, discover, favorites, drive, settings, assistant
+    case now, sources, live, search, discover, favorites, drive, library, local, settings, assistant
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,8 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .discover: return "发现"
         case .favorites: return "收藏"
         case .drive: return "网盘"
+        case .library: return "媒体库"
+        case .local: return "本地文件"
         case .settings: return "设置"
         case .assistant: return "助手"
         }
@@ -25,6 +27,8 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .discover: return "safari"
         case .favorites: return "heart"
         case .drive: return "externaldrive"
+        case .library: return "server.rack"
+        case .local: return "folder"
         case .settings: return "gearshape"
         case .assistant: return "sparkles"
         }
