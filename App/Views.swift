@@ -364,62 +364,59 @@ struct EmptyHint: View {
     }
 }
 
-// MARK: - Watch Now
+// MARK: - Watch Now（2.0 影院感首页）
+//
+// 大海报占满首屏，背景氛围色随海报主色走（取不到色时按片名
+// 兜底），「今晚看这个」一键定片开播——结合显式偏好与收藏/
+// 历史口味，理由只留一行主字。换一部，背景跟着换。
 
 struct NowView: View {
     @EnvironmentObject private var store: Store
+    @AppStorage("aiMemory") private var aiMemory = ""
+    @State private var heroIndex = 0
+    @State private var palette: PosterRGB?
+    @State private var catalogCandidates: [VodItem] = []
+
+    /// 候选：收藏 + 历史优先，不够时补第一个源的首页片单。
+    private var candidates: [VodItem] {
+        var seen = Set<String>()
+        return (store.favorites + store.history.map(\.item)
+                + catalogCandidates).filter {
+            seen.insert($0.title).inserted
+        }
+    }
+
+    private var tasteGenres: [String] {
+        AssistantMemory.tasteProfile(favorites: store.favorites,
+                                     history: store.history).map(\.genre)
+    }
+
+    /// 今晚这一部：偏好/口味打分第一；换一部时顺位往后。
+    private var tonightPicks: [AssistantPick] {
+        AssistantRecommender.rank(
+            candidates: candidates, mood: nil, genre: nil,
+            memoryRaw: aiMemory,
+            watchedTitles: Set(store.history.map(\.item.title)),
+            favoriteTitles: Set(store.favorites.map(\.title)),
+            seed: AssistantPhrases.daySeed, tasteGenres: tasteGenres)
+    }
+
+    private var featured: AssistantPick? {
+        let picks = tonightPicks
+        guard !picks.isEmpty else { return nil }
+        return picks[heroIndex % picks.count]
+    }
+
+    private var ambience: PosterRGB {
+        (palette ?? PosterRGB.fallback(
+            forTitle: featured?.item.title ?? "Muse One")).ambience
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    Image("Logo")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 420)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-
-
-                    if let featured = store.history.first?.item ?? store.favorites.first,
-                       let pic = featured.pic, let picURL = URL(string: pic) {
-                        NavigationLink {
-                            DetailView(item: featured)
-                        } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                AsyncImage(url: picURL) { image in
-                                    image.resizable().aspectRatio(16 / 9, contentMode: .fill)
-                                } placeholder: {
-                                    Color.white.opacity(0.06).aspectRatio(16 / 9, contentMode: .fill)
-                                }
-                                LinearGradient(
-                                    colors: [.clear, .black.opacity(0.85)],
-                                    startPoint: .center, endPoint: .bottom
-                                )
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(featured.title)
-                                        .font(.title.bold())
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "play.fill")
-                                        Text("立即播放").fontWeight(.bold)
-                                    }
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 18).padding(.vertical, 9)
-                                    .background(Theme.amberGradient, in: Capsule())
-                                    .shadow(color: Theme.amber.opacity(0.5), radius: 12)
-                                }
-                                .padding(20)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 20))
-                            .overlay(RoundedRectangle(cornerRadius: 20)
-                                .strokeBorder(.white.opacity(0.12)))
-                            .shadow(color: .black.opacity(0.6), radius: 16, y: 10)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal)
-                    }
+                    heroSection
 
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
@@ -517,8 +514,158 @@ struct NowView: View {
                 }
                 .padding(.vertical)
             }
-            .cinemaBackground()
+            .background { ambienceBackground }
             .navigationTitle("现在观看")
+            .task(id: featured?.item.id) {
+                palette = await PosterPalette.load(
+                    urlString: featured?.item.pic)
+            }
+            .task {
+                // 收藏/历史太少时，补源首页候选让今晚有得挑。
+                guard candidates.count < 3,
+                      let site = store.supportedSites.first else { return }
+                catalogCandidates = (try? await APIClient.catalog(
+                    site: site, categoryId: nil, page: 1)) ?? []
+            }
+        }
+    }
+
+    /// 背景随海报变色：主色氛围渐变 + 两团同色光晕，切换时平滑过渡。
+    private var ambienceBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [ambience.color,
+                         ambience.scaled(0.45).color,
+                         Color.black],
+                startPoint: .top, endPoint: .bottom)
+            Circle()
+                .fill(ambience.scaled(1.5).color.opacity(0.55))
+                .frame(width: 380, height: 380)
+                .blur(radius: 100)
+                .offset(x: -130, y: -280)
+            Circle()
+                .fill(ambience.color.opacity(0.35))
+                .frame(width: 320, height: 320)
+                .blur(radius: 100)
+                .offset(x: 170, y: 320)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.7), value: ambience)
+    }
+
+    @ViewBuilder
+    private var heroSection: some View {
+        if let pick = featured {
+            VStack(alignment: .leading, spacing: 14) {
+                ZStack(alignment: .bottomLeading) {
+                    if let pic = pick.item.pic, let picURL = URL(string: pic) {
+                        AsyncImage(url: picURL) { image in
+                            image.resizable()
+                                .aspectRatio(16 / 10, contentMode: .fill)
+                        } placeholder: {
+                            ambience.color.opacity(0.6)
+                                .aspectRatio(16 / 10, contentMode: .fill)
+                        }
+                    } else {
+                        LinearGradient(
+                            colors: [ambience.scaled(1.6).color,
+                                     ambience.scaled(0.5).color],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                            .aspectRatio(16 / 10, contentMode: .fill)
+                    }
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.88)],
+                        startPoint: .center, endPoint: .bottom)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("今晚看这个")
+                            .font(.headline)
+                            .foregroundStyle(Theme.amber)
+                        Text(pick.item.title)
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                        Text(TonightPick.reasonText(pick))
+                            .font(.body)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(2)
+                    }
+                    .padding(22)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(ambience.scaled(1.7).color.opacity(0.55),
+                                  lineWidth: 1.5))
+                .shadow(color: ambience.color.opacity(0.65),
+                        radius: 26, y: 12)
+                .animation(.easeInOut(duration: 0.5), value: pick.item.id)
+
+                HStack(spacing: 12) {
+                    NavigationLink {
+                        tonightDestination(pick.item)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                            Text("今晚看这个").fontWeight(.bold)
+                        }
+                        .font(.title3)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(Theme.amberGradient,
+                                    in: RoundedRectangle(cornerRadius: 16))
+                        .shadow(color: Theme.amber.opacity(0.5), radius: 14)
+                    }
+                    .buttonStyle(.droplet)
+
+                    if tonightPicks.count > 1 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.45)) {
+                                heroIndex += 1
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                Text("换一部").fontWeight(.semibold)
+                            }
+                            .font(.title3)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 15)
+                            .background(.white.opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16)
+                                .strokeBorder(.white.opacity(0.25)))
+                        }
+                        .buttonStyle(.droplet)
+                    }
+                }
+            }
+            .padding(.horizontal)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Image("Logo")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: 420)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("今晚看这个")
+                    .font(.largeTitle.bold())
+                Text("收藏或看过几部之后，我结合你的偏好替你定今晚这一部。")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    /// 一键开播：有剧集直达播放，没有先去详情补拉选集。
+    @ViewBuilder
+    private func tonightDestination(_ item: VodItem) -> some View {
+        if let episode = item.episodeGroups.first?.episodes.first {
+            ResolvePlayView(item: item, episode: episode)
+        } else {
+            DetailView(item: item)
         }
     }
 
@@ -1020,7 +1167,8 @@ struct LiveView: View {
                                         NavigationLink {
                                             PlayerView(
                                                 title: channel.name,
-                                                urlString: channel.urlString
+                                                urlString: channel.urlString,
+                                                isLive: true
                                             )
                                         } label: {
                                             VStack(alignment: .leading, spacing: 2) {
@@ -1092,7 +1240,8 @@ struct FavoritesView: View {
                                         NavigationLink {
                                             PlayerView(
                                                 title: channel.name,
-                                                urlString: channel.urlString
+                                                urlString: channel.urlString,
+                                                isLive: true
                                             )
                                         } label: {
                                             Label(
@@ -1326,9 +1475,9 @@ struct SettingsView: View {
             ?? "开发版"
         if let build = Bundle.main
             .object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-            return "\(version)（\(build)）"
+            return "\(version) 开发版（\(build)）"
         }
-        return version
+        return "\(version) 开发版"
     }
 
     private func subpage<Content: View>(_ title: String,
@@ -2219,7 +2368,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Button {
-                message = "当前是开发版 \(appVersionText)。应用内暂无更新通道，新版本会通过 TestFlight / App Store 推送，到时在那里更新即可。"
+                message = "当前是 \(appVersionText)。应用内暂无更新通道，新版本会通过 TestFlight / App Store 推送，到时在那里更新即可。"
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -2478,6 +2627,7 @@ struct ResolvePlayView: View {
                         urlString: resolved.url
                     ),
                     headers: resolved.headers,
+                    nextEpisodeURLString: nextEpisode?.urlString,
                     onEnded: { playNext() },
                     onPrevious: { playPrevious() }
                 )
@@ -2518,6 +2668,16 @@ struct ResolvePlayView: View {
             $0.urlString == episode.urlString
         }), index > 0 else { return }
         episode = group.episodes[index - 1]
+    }
+
+    /// 下一集（同线路）：给播放页片尾预热用。
+    private var nextEpisode: Episode? {
+        guard let group = item.episodeGroups.first(where: {
+            $0.source == episode.sourceName
+        }), let index = group.episodes.firstIndex(where: {
+            $0.urlString == episode.urlString
+        }), index + 1 < group.episodes.count else { return nil }
+        return group.episodes[index + 1]
     }
 
     /// Auto-play the next episode in the same source group.
