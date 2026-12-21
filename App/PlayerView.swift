@@ -1,4 +1,6 @@
 import AVKit
+import CoreImage
+import CoreMedia
 import SwiftUI
 
 struct PlayerView: View {
@@ -94,8 +96,12 @@ struct PlayerView: View {
     @ViewBuilder
     private var vlcContent: some View {
         #if os(iOS) || os(tvOS)
-        VLCPlayerView(urlString: urlString, headers: headers,
-                      rate: rate, onEnded: onEnded)
+            VLCPlayerView(
+                urlString: urlString, headers: headers,
+                rate: rate,
+                preferredAudioLanguage:
+                    AVPlaybackPreferences.preferredAudioLanguage,
+                onEnded: onEnded)
         .overlay(alignment: .bottomTrailing) { companionOverlay }
         #else
         EmptyHint(title: "此格式需要 VLC 内核",
@@ -346,7 +352,7 @@ struct PlayerView: View {
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 if useVLC {
-                    Text("VLC 内核暂不支持切换音轨")
+                    Text("VLC 内核按设置里的首选语言自动选音轨")
                 } else if audioOptions.count < 2 {
                     Text(audioOptions.isEmpty
                          ? "这个视频没有可切换的音轨"
@@ -399,15 +405,26 @@ struct PlayerView: View {
                 "AVURLAssetHTTPHeaderFieldsKey": headers
             ])
         let item = AVPlayerItem(asset: asset)
+        // HDR 动态映射/增强层：逐帧 HDR 元数据开关（下次播放生效）。
+        item.appliesPerFrameHDRDisplayMetadata =
+            AVPlaybackPreferences.appliesPerFrameHDRMetadata
         Task { @MainActor in
             if let group = try? await asset.loadMediaSelectionGroup(
                 for: .audible) {
                 audioGroup = group
                 audioOptions = group.options
-                selectedAudioName = item.currentMediaSelection
-                    .selectedMediaOption(in: group)?.displayName
-                    ?? group.defaultOption?.displayName ?? ""
+                // 音频首选语言：多音轨时自动选对应语言，
+                // 找不到就用媒体默认；播放中手动切换不受影响。
+                if let preferred = preferredAudioOption(in: group.options) {
+                    item.select(preferred, in: group)
+                    selectedAudioName = preferred.displayName
+                } else {
+                    selectedAudioName = item.currentMediaSelection
+                        .selectedMediaOption(in: group)?.displayName
+                        ?? group.defaultOption?.displayName ?? ""
+                }
             }
+            await applyBetaColorConversion(item: item, asset: asset)
         }
         let avPlayer = AVPlayer(playerItem: item)
         avPlayer.allowsExternalPlayback = true // AirPlay
@@ -491,6 +508,80 @@ struct PlayerView: View {
         guard !url.isEmpty,
               let text = try? await APIClient.fetchText(url) else { return }
         cues = SubtitleParser.parse(text)
+    }
+
+    /// 按首选语言挑音轨：先比语言标签，再比音轨名关键词。
+    private func preferredAudioOption(
+        in options: [AVMediaSelectionOption]) -> AVMediaSelectionOption? {
+        let language = AVPlaybackPreferences.preferredAudioLanguage
+        guard language != "default", options.count > 1 else { return nil }
+        if let byTag = options.first(where: {
+            AVPlaybackPreferences.languageTag(
+                $0.extendedLanguageTag ?? "", matches: language)
+        }) {
+            return byTag
+        }
+        let keywords = AVPlaybackPreferences.audioNameKeywords(for: language)
+        return options.first { option in
+            keywords.contains {
+                option.displayName.localizedCaseInsensitiveContains($0)
+            }
+        }
+    }
+
+    /// SDR↔HDR Beta：文件型片源（非 HLS）做真色彩转换；
+    /// HLS 流媒体不走合成管线，改由系统动态范围请求兼容
+    /// （见 PiPPlayerView）。已是目标动态范围时不处理。
+    private func applyBetaColorConversion(item: AVPlayerItem,
+                                          asset: AVURLAsset) async {
+        let toSDR = AVPlaybackPreferences.hdrToSDRBeta
+        let toHDR = AVPlaybackPreferences.sdrToHDRBeta
+        guard toSDR || toHDR,
+              !urlString.lowercased().contains(".m3u8"),
+              let track = try? await asset.loadTracks(
+                withMediaType: .video).first else { return }
+        let characteristics = (try? await track.load(.mediaCharacteristics))
+            ?? []
+        let isHDR = characteristics.contains(.containsHDRVideo)
+            || (try? await track.load(.formatDescriptions))?.contains {
+                let transfer = CMFormatDescriptionGetExtension(
+                    $0, extensionKey:
+                        kCMFormatDescriptionExtension_TransferFunction)
+                let text = String(describing: transfer ?? "" as CFString)
+                return text.contains("2084") || text.contains("HLG")
+                    || text.contains("2100")
+            } == true
+        let context = CIContext()
+        if toSDR, isHDR {
+            let composition = AVMutableVideoComposition(
+                asset: asset, applyingCIFiltersWithHandler: { request in
+                    request.finish(with: request.sourceImage,
+                                   context: context)
+                })
+            composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            composition.colorTransferFunction =
+                AVVideoTransferFunction_ITU_R_709_2
+            composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            item.videoComposition = composition
+        } else if toHDR, !isHDR {
+            let composition = AVMutableVideoComposition(
+                asset: asset, applyingCIFiltersWithHandler: { request in
+                    let filter = CIFilter(name: "CIColorControls")
+                    filter?.setValue(request.sourceImage,
+                                     forKey: kCIInputImageKey)
+                    filter?.setValue(0.06, forKey: kCIInputBrightnessKey)
+                    filter?.setValue(1.05, forKey: kCIInputContrastKey)
+                    filter?.setValue(1.12, forKey: kCIInputSaturationKey)
+                    request.finish(
+                        with: filter?.outputImage ?? request.sourceImage,
+                        context: context)
+                })
+            composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_2020
+            composition.colorTransferFunction =
+                AVVideoTransferFunction_ITU_R_2100_HLG
+            composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_2020
+            item.videoComposition = composition
+        }
     }
 
     private func selectAudio(_ option: AVMediaSelectionOption) {
