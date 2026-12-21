@@ -1119,6 +1119,7 @@ struct SettingsView: View {
     @State private var clearingCache = false
     @State private var confirmingClearCache = false
     @ObservedObject private var parentalLock = ParentalLock.shared
+    @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
 
     var body: some View {
         NavigationStack {
@@ -1709,6 +1710,20 @@ struct SettingsView: View {
                     Image(systemName: "play.circle")
                         .foregroundStyle(Theme.amber)
                     Text("播放 Apple 官方 HLS 示例")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.droplet)
+            Button {
+                hasSeenOnboarding = false
+            } label: {
+                HStack {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(Theme.amber)
+                    Text("重看新手引导")
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption.bold())
