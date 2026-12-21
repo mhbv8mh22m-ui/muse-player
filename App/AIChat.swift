@@ -8,6 +8,8 @@ import SwiftUI
 /// Key 就能搜片/续播/按心情推荐/整理片单/控制播放/语音对话。
 /// 只有开放式大模型闲聊需要用户自备 Key，界面诚实标注。
 struct AIChatView: View {
+    /// 首页好奇入口带进来的一句话，进页自动发送。
+    var initialPrompt: String?
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var presence = MusePresence.shared
@@ -25,6 +27,7 @@ struct AIChatView: View {
     @State private var input = ""
     @State private var busyLabel: String?
     @State private var greeted = false
+    @State private var sentInitialPrompt = false
     /// 刚聊的那部片 + 候选队列，支撑「这个怎么样/换一个/就看这个」。
     @State private var lastItem: VodItem?
     @State private var lastHot: HotPick?
@@ -224,7 +227,7 @@ struct AIChatView: View {
                     .background(
                         message.role == "user"
                             ? Theme.amber.opacity(0.9)
-                            : Color.white.opacity(0.08),
+                            : Color.black.opacity(0.05),
                         in: RoundedRectangle(cornerRadius: 16))
                     .foregroundStyle(message.role == "user" ? .black : .primary)
                 if message.role != "user" { Spacer() }
@@ -326,7 +329,7 @@ struct AIChatView: View {
                 .font(.body)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 12)
-                .background(.white.opacity(0.07),
+                .background(Color.black.opacity(0.05),
                             in: RoundedRectangle(cornerRadius: 20))
                 .onSubmit { send(input) }
             #if !os(tvOS)
@@ -381,6 +384,10 @@ struct AIChatView: View {
             persist()
         }
         presence.chatIdle()
+        if let initialPrompt, !sentInitialPrompt {
+            sentInitialPrompt = true
+            send(initialPrompt)
+        }
     }
 
     private func persist() {
