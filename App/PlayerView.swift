@@ -33,6 +33,7 @@ struct PlayerView: View {
     @State private var showDanmakuPrompt = false
     @AppStorage("companionMode") private var companion = true
     @AppStorage("companionWhisper") private var companionWhisper = true
+    @AppStorage(AssistantIdentity.nameKey) private var assistantName = "Muse One"
     @ObservedObject private var presence = MusePresence.shared
     @ObservedObject private var commandCenter = PlayerCommandCenter.shared
     @State private var playbackToken: UUID?
@@ -356,7 +357,7 @@ struct PlayerView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(
-                        "Muse 陪看中，\(companionEmotion.label)，点开聊天")
+                        "\(assistantName) 陪看中，\(companionEmotion.label)，点开聊天")
 
                     Button {
                         withAnimation { companion = false }
@@ -400,7 +401,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .padding(14)
-            .accessibilityLabel("叫 Muse 回来陪看")
+            .accessibilityLabel("叫\(assistantName)回来陪看")
         }
     }
 

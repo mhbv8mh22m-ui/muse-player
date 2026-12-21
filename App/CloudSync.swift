@@ -29,7 +29,7 @@ final class CloudSyncManager: ObservableObject {
         "visibleTabs", "playbackRate", "playbackKernel",
         "skipIntroSeconds", "skipOutroSeconds",
         "companionMode", "companionWhisper", "aiVoiceReply",
-        "aiMemory", "searchHistory", "wifiOnlyCache",
+        "aiMemory", "assistantName", "searchHistory", "wifiOnlyCache",
         "hdrToneMapping", "hdrEnhancement", "preferredAudioLanguage",
         "sdrToHDRBeta", "hdrToSDRBeta", "frameInterpolation",
     ]

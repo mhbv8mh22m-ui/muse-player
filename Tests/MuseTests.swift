@@ -463,3 +463,30 @@ extension MuseTests {
         XCTAssertLessThan(CloudSyncManager.maxValueBytes, 1_000_000)
     }
 }
+
+extension MuseTests {
+    func testAssistantNameAndWakeWord() {
+        // 默认名 Muse One，空/空白回落默认，过长截断。
+        XCTAssertEqual(AssistantIdentity.defaultName, "Muse One")
+        XCTAssertEqual(AssistantIdentity.sanitize(""), "Muse One")
+        XCTAssertEqual(AssistantIdentity.sanitize("  小慕  "), "小慕")
+        XCTAssertEqual(AssistantIdentity.sanitize("一二三四五六七八九十甲乙丙丁").count, 12)
+        // 喊默认名唤醒，可带指令。
+        XCTAssertEqual(AssistantIdentity.wakeCommand(
+            in: "Muse One", name: "Muse One"), "")
+        XCTAssertEqual(AssistantIdentity.wakeCommand(
+            in: "嘿 Muse One，暂停", name: "Muse One"), "暂停")
+        XCTAssertEqual(AssistantIdentity.wakeCommand(
+            in: "MuseOne下一集", name: "Muse One"), "下一集")
+        // 改名后喊新名字；原名仍可喊醒。
+        XCTAssertEqual(AssistantIdentity.wakeCommand(
+            in: "小慕，想笑一下", name: "小慕"), "想笑一下")
+        XCTAssertEqual(AssistantIdentity.wakeCommand(
+            in: "Muse One", name: "小慕"), "")
+        // 没喊名字不误触发。
+        XCTAssertNil(AssistantIdentity.wakeCommand(
+            in: "暂停一下", name: "小慕"))
+        XCTAssertNil(AssistantIdentity.wakeCommand(
+            in: "这部电影真好看", name: "Muse One"))
+    }
+}

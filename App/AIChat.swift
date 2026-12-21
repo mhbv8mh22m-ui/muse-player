@@ -18,6 +18,8 @@ struct AIChatView: View {
     @AppStorage("aiMemory") private var aiMemory = ""
     @AppStorage("aiChatHistory") private var chatHistoryRaw = ""
     @AppStorage("companionMode") private var companionMode = true
+    @AppStorage(AssistantIdentity.nameKey) private var assistantName = "Muse One"
+    @ObservedObject private var wake = WakeWordListener.shared
 
     @State private var messages: [ChatMessage] = []
     @State private var input = ""
@@ -64,7 +66,7 @@ struct AIChatView: View {
                 inputBar
             }
             .cinemaBackground()
-            .navigationTitle("Muse")
+            .navigationTitle(assistantName)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -112,6 +114,14 @@ struct AIChatView: View {
             .onChange(of: voice.transcript) { _, transcript in
                 if voice.listening { input = transcript }
             }
+            .onChange(of: wake.lastCommand?.seq) { _, _ in
+                guard let command = wake.lastCommand else { return }
+                if command.text.isEmpty {
+                    reply("我在，刘杰。想看什么，或者要我做什么？")
+                } else {
+                    send(command.text)
+                }
+            }
             .onChange(of: voice.listening) { _, listening in
                 if listening { presence.chatListening() }
                 else if busyLabel == nil { presence.chatIdle() }
@@ -131,7 +141,7 @@ struct AIChatView: View {
                 .shadow(color: Theme.amber.opacity(0.6), radius: 10)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("Muse").font(.headline)
+                    Text(assistantName).font(.headline)
                     Text(presence.emotion.label)
                         .font(.caption.bold())
                         .padding(.horizontal, 8).padding(.vertical, 2)
@@ -141,7 +151,7 @@ struct AIChatView: View {
                 Text(presence.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text("只有 Muse One 有我陪你看 · 记忆存本机，可开 iCloud 同步")
+                Text("只有 Muse One 有我陪你看 · 喊「\(assistantName)」能叫醒我")
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -311,7 +321,7 @@ struct AIChatView: View {
     private var inputBar: some View {
         HStack(spacing: 10) {
             TextField(voice.listening ? "正在听… \(voice.transcript)"
-                      : "跟 Muse 说点什么…", text: $input)
+                      : "跟\(assistantName)说点什么…", text: $input)
                 .font(.body)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 12)
@@ -903,7 +913,7 @@ struct AIChatView: View {
     }
 
     private func streamLLM() async {
-        busyLabel = "Muse 正在想…"
+        busyLabel = "\(assistantName) 正在想…"
         presence.chatThinking()
         defer {
             busyLabel = nil
@@ -919,7 +929,7 @@ struct AIChatView: View {
             favorites: store.favorites, history: store.history)
             .map(\.genre).joined(separator: "、")
         let system = """
-        你叫 Muse，是 Muse One 播放器里陪刘杰看片的伙伴，不是冷冰冰的问答机器人。\
+        你叫\(assistantName)，是 Muse One 播放器里陪刘杰看片的伙伴，不是冷冰冰的问答机器人。\
         语气温暖亲切、懂电影、说话简洁有个性，不要模板化套话。结合他看过和收藏的片子聊，\
         给具体片名和理由。他想看某片时提醒他说「搜一下片名」你就能帮他找源；\
         播放控制、收藏、推荐这些本地技能你本来就会。用中文回答。\

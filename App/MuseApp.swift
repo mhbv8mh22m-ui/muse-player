@@ -11,6 +11,8 @@ struct MuseApp: App {
     @State private var selection: AppTab = .now
     @State private var showSplash = true
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var wake = WakeWordListener.shared
 
     init() {
         #if os(iOS) || os(tvOS)
@@ -99,6 +101,17 @@ struct MuseApp: App {
             }
           }
           .museReadableTextSize()
+          .onChange(of: scenePhase) { _, phase in
+              // 喊名字唤醒仅前台监听，后台自动停（省电/隐私）。
+              wake.setAppActive(phase == .active)
+          }
+          .onChange(of: wake.lastCommand?.seq) { _, _ in
+              // 喊醒后切到助手页执行指令（助手页消费 lastCommand）。
+              if tabs.contains(.assistant) { selection = .assistant }
+          }
+          .onAppear {
+              if wake.enabled { wake.start() }
+          }
           .task {
               try? await Task.sleep(for: .seconds(10))
               withAnimation(.easeOut(duration: 0.5)) { showSplash = false }

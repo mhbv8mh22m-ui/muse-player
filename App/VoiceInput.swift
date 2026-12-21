@@ -31,6 +31,7 @@ final class VoiceInput: ObservableObject {
     }
 
     private func begin() {
+        WakeWordListener.shared.suspend()
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(
             .record, mode: .measurement, options: .duckOthers)
@@ -59,6 +60,7 @@ final class VoiceInput: ObservableObject {
     }
 
     private func stop() {
+        WakeWordListener.shared.resume()
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()

@@ -11,7 +11,7 @@ enum Onboarding {
         let title: String
         let body: String
     }
-    static let pages: [Page] = [
+    static var pages: [Page] { [
         Page(id: 0, icon: "sparkles",
              title: "光影之间 · 发现好电影",
              body: "欢迎来到 Muse One。你的片源、你的媒体库，都汇到这一块屏幕上。"),
@@ -19,12 +19,12 @@ enum Onboarding {
              title: "点播 · 直播 · 网盘",
              body: "导入自己的订阅（单仓/多仓），看直播频道，扫码登录网盘，或连家里的 Emby / Jellyfin / Plex。"),
         Page(id: 2, icon: "heart.circle",
-             title: "Muse 陪你看",
+             title: "\(AssistantIdentity.current) 陪你看",
              body: "只有 Muse One 有我：底栏中间就是我本人，陪看时随剧情变情绪，记得你的口味和看到哪一集——记忆存本机，可经你的 iCloud 同步。搜片、按心情推荐、语音控制播放，不用填 Key 就能用；大模型闲聊才需要你自己的 Key。"),
         Page(id: 3, icon: "checkmark.circle",
              title: "准备好了",
              body: "先去设置里添加你的订阅源或网盘，然后挑一部片子开始吧。"),
-    ]
+    ] }
     static func isLast(_ index: Int) -> Bool { index >= pages.count - 1 }
 }
 

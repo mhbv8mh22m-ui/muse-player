@@ -1153,6 +1153,9 @@ struct SettingsView: View {
     @State private var confirmingClearCache = false
     @ObservedObject private var parentalLock = ParentalLock.shared
     @ObservedObject private var cloudSync = CloudSyncManager.shared
+    @ObservedObject private var wake = WakeWordListener.shared
+    @AppStorage(AssistantIdentity.nameKey) private var assistantName = "Muse One"
+    @State private var nameDraft = ""
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
     @AppStorage("playbackRate") private var playbackRate: Double = 1.0
     @AppStorage("companionMode") private var companionMode = true
@@ -1312,8 +1315,8 @@ struct SettingsView: View {
 
     private var assistantSummary: String {
         let ai = aiKey.isEmpty
-            ? "Muse 本地陪看与推荐可用 · 大模型未配置"
-            : "Muse 本地能力 + 大模型 \(aiModel)"
+            ? "\(assistantName) 本地陪看与推荐可用 · 大模型未配置"
+            : "\(assistantName) 本地能力 + 大模型 \(aiModel)"
         return "\(ai) · 版本 \(appVersionText)"
     }
 
@@ -1988,9 +1991,9 @@ struct SettingsView: View {
     private var companionCard: some View {
         card("陪看") {
             Toggle(isOn: $companionMode) {
-                Label("Muse 陪看", systemImage: "eyes")
+                Label("\(assistantName) 陪看", systemImage: "eyes")
             }.tint(Theme.amber)
-            Text("开着时播放页只留 Muse 本人陪你看，随剧情变情绪；点他聊天，点 × 退出，角落小小的他点一下叫回来。")
+            Text("开着时播放页只留\(assistantName)本人陪你看，随剧情变情绪；点他聊天，点 × 退出，角落小小的他点一下叫回来。")
                 .font(.footnote).foregroundStyle(.secondary)
             Toggle(isOn: $companionWhisper) {
                 Label("陪看悄悄话", systemImage: "text.bubble")
@@ -2139,8 +2142,40 @@ struct SettingsView: View {
     // MARK: 5 的卡片
 
     private var aiCard: some View {
-        card("Muse 本人 · Muse One 独有") {
-            Text("别家播放器没有他：底栏中间、助手页、陪看画面里是同一个 Muse，陪你看片、记得你的口味和进度。记忆存本机；开了 iCloud 同步（数据与缓存里），会经你自己的 iCloud 在设备间同步。")
+        card("\(assistantName) 本人 · Muse One 独有") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("他的名字")
+                    .font(.subheadline.bold()).foregroundStyle(Theme.amber)
+                HStack(spacing: 10) {
+                    TextField("默认 Muse One", text: $nameDraft)
+                        .padding(.horizontal, 13).padding(.vertical, 11)
+                        .background(.white.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                    Button("保存") {
+                        assistantName = AssistantIdentity.sanitize(nameDraft)
+                        nameDraft = assistantName
+                        message = "好，以后就叫他「\(assistantName)」，喊这个名字能叫醒他。"
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.amber)
+                    .buttonStyle(.droplet)
+                }
+                HStack(spacing: 12) {
+                    Text("当前：\(assistantName)。改名后全应用称呼、陪看与唤醒词跟随；品牌仍是 Muse One。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("恢复默认") {
+                        assistantName = AssistantIdentity.defaultName
+                        nameDraft = assistantName
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.amber)
+                    .buttonStyle(.droplet)
+                }
+            }
+            .onAppear { nameDraft = assistantName }
+            Divider().opacity(0.3)
+            Text("别家播放器没有他：底栏中间、助手页、陪看画面里是同一个\(assistantName)，陪你看片、记得你的口味和进度。记忆存本机；开了 iCloud 同步（数据与缓存里），会经你自己的 iCloud 在设备间同步。")
                 .font(.footnote).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("不用填 Key 就能用")
@@ -2182,7 +2217,7 @@ struct SettingsView: View {
                 if !aiMemory.isEmpty {
                     Button(role: .destructive) {
                         aiMemory = ""
-                        message = "偏好记忆已清除，Muse 不记得你的口味了。"
+                        message = "偏好记忆已清除，\(assistantName) 不记得你的口味了。"
                     } label: {
                         Label("让他忘掉偏好", systemImage: "trash")
                             .font(.subheadline.weight(.semibold))
@@ -2194,11 +2229,21 @@ struct SettingsView: View {
     }
 
     private var voiceCard: some View {
-        card("语音") {
+        card("语音与唤醒") {
             Toggle(isOn: $aiVoiceReply) {
                 Label("语音回复", systemImage: "speaker.wave.2")
             }.tint(Theme.amber)
-            Text("Muse 回复时朗读出来；语音输入在助手页点麦克风，说「暂停」「下一集」也能控制播放（电视除外）。陪看与悄悄话开关在「声音与视频」里。")
+            Text("\(assistantName) 回复时朗读出来；语音输入在助手页点麦克风，说「暂停」「下一集」也能控制播放（电视除外）。陪看与悄悄话开关在「声音与视频」里。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider().opacity(0.3)
+            Toggle(isOn: $wake.enabled) {
+                Label("喊名字唤醒", systemImage: "waveform")
+            }
+            .tint(Theme.amber)
+            .disabled(!WakeWordListener.available)
+            Text(wake.statusText)
+                .font(.footnote).foregroundStyle(.secondary)
+            Text("默认关闭。开启后不用按麦克风：在 App 前台喊「\(assistantName)」，他会回应「我在，刘杰」并聆听指令。需要麦克风与语音识别权限；仅前台监听、后台自动停，优先本地识别，录音不保存。持续监听会多耗一点电，播放影片时影片声音可能干扰识别。英文名识别不如中文名稳，改个中文名字喊得更准。Apple TV 无语音识别框架，此功能不可用。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }

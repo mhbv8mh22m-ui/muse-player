@@ -871,7 +871,7 @@ enum AssistantPhrases {
 
     static func whoAmI() -> String {
         """
-        我是 Muse，住在 Muse One 里的那个我——别家播放器没有，只有这里有。
+        我是\(AssistantIdentity.current)，住在 Muse One 里的那个我——别家播放器没有，只有这里有。
         我陪你看片：播放时在画面角落随剧情变情绪，暂停时等你，深夜提醒你休息。
         我记得你的口味和看到哪一集，记忆存在本机；开了 iCloud 同步，会经你自己的 iCloud 在设备间同步，不经过任何第三方服务器。
         搜片、续播、按心情推荐、整理收藏、语音控制播放，不用填 Key 我就能做；
@@ -899,7 +899,7 @@ enum AssistantPhrases {
 
     /// 设置页/助手页共用的能力说明（诚实标注 Key 边界）。
     static let localAbilities = [
-        "陪看：只留 Muse 本人，随剧情变情绪，偶尔一句悄悄话，可退出/叫回",
+        "陪看：只留他本人，随剧情变情绪，偶尔一句悄悄话，可退出/叫回",
         "搜片与续播：在你的源里搜片、接着上次的进度看",
         "按心情推荐：想哭/想笑/紧张/轻松/深夜，结合收藏、历史与热门",
         "记住口味：偏好存本机、可经 iCloud 同步，随时可忘掉",
@@ -908,4 +908,67 @@ enum AssistantPhrases {
         "语音输入与语音回复（电视除外）",
     ]
     static let keyAbilities = "开放式大模型闲聊、深入聊剧情：需在下方填你自己的 OpenAI 兼容接口 Key（只存本机）。不填 Key，上面这些本地能力照常可用。"
+}
+
+// MARK: - 助手名字（可自定义，默认 Muse One；品牌同名）
+
+enum AssistantIdentity {
+    static let nameKey = "assistantName"
+    static let defaultName = "Muse One"
+
+    /// 当前称呼：设置里改，底栏/助手页/陪看/引导/设置文案跟随。
+    static var current: String {
+        sanitize(UserDefaults.standard.string(forKey: nameKey) ?? "")
+    }
+
+    static func sanitize(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return defaultName }
+        return String(trimmed.prefix(12))
+    }
+
+    /// 唤醒词：自定义名优先；默认名 Muse One 与简称 Muse
+    /// 永远也能喊醒（改名后喊新名字最准）。
+    static func wakeWords(name: String) -> [String] {
+        var words = [sanitize(name)]
+        for fallback in [defaultName, "MuseOne", "Muse"] where !words.contains(fallback) {
+            words.append(fallback)
+        }
+        return words
+    }
+
+    /// 检测一句话里是否喊了名字。返回喊名之后带的指令
+    /// （「嘿小慕，暂停」-> "暂停"；只喊名字 -> ""），
+    /// 没喊名字返回 nil。纯函数，便于测试。
+    static func wakeCommand(in transcript: String,
+                            name: String) -> String? {
+        let text = transcript
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        for word in wakeWords(name: name) {
+            for prefix in ["嘿", "嗨", "你好", ""] {
+                let phrase = prefix + word
+                if text.hasPrefix(phrase) {
+                    return cleanCommand(String(text.dropFirst(phrase.count)))
+                }
+            }
+            // 名字出现在句中也算喊他（如「小慕暂停一下」已由前缀覆盖；
+            // 这里处理「那个小慕，暂停」这类）。
+            if let range = text.range(of: word),
+               range.lowerBound <= text.index(text.startIndex,
+                                              offsetBy: min(4, text.count)) {
+                return cleanCommand(String(text[range.upperBound...]))
+            }
+        }
+        return nil
+    }
+
+    private static func cleanCommand(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(
+            in: CharacterSet(charactersIn: "，。！？,.!?、：:；; "))
+        for prefix in ["帮我", "请"] where value.hasPrefix(prefix) {
+            value = String(value.dropFirst(prefix.count))
+        }
+        return value.trimmingCharacters(in: .whitespaces)
+    }
 }
