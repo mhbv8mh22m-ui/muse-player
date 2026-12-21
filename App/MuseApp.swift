@@ -21,7 +21,13 @@ struct MuseApp: App {
     private var tabs: [AppTab] {
         let selected = visibleTabs.split(separator: ",")
             .compactMap { AppTab(rawValue: String($0)) }
-        return selected.isEmpty ? [.now, .discover, .settings, .assistant] : selected
+        let base = selected.isEmpty ? [.now, .discover, .settings, .assistant] : selected
+        // 儿童模式上锁时隐藏源/搜索/直播/网盘/媒体库入口；
+        // 设置保留但整页被 PIN 挡住（见 SettingsView）。
+        guard ParentalLock.shared.isLocked else { return base }
+        let hidden: Set<AppTab> = [.sources, .live, .search, .drive, .library, .discover]
+        let filtered = base.filter { !hidden.contains($0) }
+        return filtered.isEmpty ? [.now, .settings] : filtered
     }
 
     var body: some Scene {
@@ -38,6 +44,8 @@ struct MuseApp: App {
                         case .discover: DiscoverView()
                         case .favorites: FavoritesView()
                         case .drive: DriveListView()
+                        case .library: NavigationStack { MediaServersView() }
+                        case .local: NavigationStack { LocalFilesView() }
                         case .settings: SettingsView()
                         case .assistant: AIChatView()
                         }
@@ -71,6 +79,13 @@ struct MuseApp: App {
             }
           }
           .task {
+              // 追剧更新检查（6 小时节流）+ 遥控接收端按上次开关恢复。
+              if UserDefaults.standard.bool(forKey: "episodeRemindersOn") {
+                  _ = await EpisodeReminderService.check(store: store)
+              }
+              if UserDefaults.standard.bool(forKey: "remoteReceiverOn") {
+                  await MainActor.run { RemoteReceiver.shared.start() }
+              }
               try? await Task.sleep(for: .seconds(10))
               withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
           }
