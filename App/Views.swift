@@ -1121,6 +1121,7 @@ struct SettingsView: View {
                     header
                     subscriptionCard
                     liveCard
+                    driveCard
                     if !store.subscriptions.isEmpty { importedCard }
                     pluginCard
                     speedCard
@@ -1267,6 +1268,48 @@ struct SettingsView: View {
                     Spacer()
                     Button(role: .destructive) {
                         store.playlists.removeAll { $0.id == playlist.id }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var driveCard: some View {
+        card("网盘") {
+            NavigationLink {
+                QRDriveLoginView()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "qrcode.viewfinder")
+                    Text("扫码登录网盘（阿里云盘 / 夸克 / 115）")
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold())
+                }
+                .foregroundStyle(Theme.amber)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.droplet)
+            if store.drives.isEmpty {
+                Text("还没有网盘。扫码登录后可在底部栏「网盘」里浏览播放；也可添加 AList / WebDAV。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(store.drives) { drive in
+                HStack {
+                    Image(systemName: "externaldrive.fill")
+                        .foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading) {
+                        Text(drive.name)
+                        Text(drive.kind.isQRLogin ? "\(drive.kind.rawValue) · 扫码登录"
+                                                  : drive.kind.rawValue)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        store.drives.removeAll { $0.id == drive.id }
                     } label: {
                         Image(systemName: "trash")
                     }
