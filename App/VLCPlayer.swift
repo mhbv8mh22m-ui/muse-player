@@ -12,8 +12,15 @@ struct VLCPlayerView: UIViewRepresentable {
     /// 音频首选语言（设置页）：VLC 按此自动选音轨。
     var preferredAudioLanguage: String = "default"
     var onEnded: (() -> Void)?
+    /// 助手播放指令（暂停/继续/快进/倍速），seq 变化时执行一次。
+    var command: PlayerCommandEnvelope?
 
-    func makeCoordinator() -> Coordinator { Coordinator(onEnded: onEnded) }
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator(onEnded: onEnded)
+        // 不重放进入播放页之前发出的旧指令。
+        coordinator.lastCommandSeq = command?.seq ?? 0
+        return coordinator
+    }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -39,7 +46,28 @@ struct VLCPlayerView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.player?.rate = Float(rate)
+        let coordinator = context.coordinator
+        coordinator.player?.rate = Float(rate)
+        guard let command, command.seq != coordinator.lastCommandSeq
+        else { return }
+        coordinator.lastCommandSeq = command.seq
+        switch command.command {
+        case .pause:
+            coordinator.player?.pause()
+        case .resume:
+            coordinator.player?.play()
+            coordinator.player?.rate = Float(rate)
+        case .seek(let seconds):
+            if seconds >= 0 {
+                coordinator.player?.jumpForward(Int32(seconds))
+            } else {
+                coordinator.player?.jumpBackward(Int32(-seconds))
+            }
+        case .rate(let value):
+            coordinator.player?.rate = Float(value)
+        default:
+            break
+        }
     }
 
     /// libvlc 偏好音轨语言代码（逗号分隔，按优先级）。
@@ -61,6 +89,7 @@ struct VLCPlayerView: UIViewRepresentable {
 
     final class Coordinator: NSObject, VLCMediaPlayerDelegate {
         var player: VLCMediaPlayer?
+        var lastCommandSeq = 0
         let onEnded: (() -> Void)?
         init(onEnded: (() -> Void)?) { self.onEnded = onEnded }
 
@@ -79,6 +108,7 @@ struct VLCPlayerView: View {
     var rate: Double = 1.0
     var preferredAudioLanguage: String = "default"
     var onEnded: (() -> Void)?
+    var command: PlayerCommandEnvelope?
     var body: some View {
         EmptyHint(title: "此格式暂不支持",
                   message: "VLC 内核正在修复中，请换一个源或格式试试。")
