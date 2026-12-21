@@ -1149,6 +1149,18 @@ struct SettingsView: View {
     @AppStorage("companionMode") private var companionMode = true
     @AppStorage("aiVoiceReply") private var aiVoiceReply = false
     @AppStorage("openSubtitlesKey") private var openSubtitlesKey = ""
+    @AppStorage(AVPlaybackPreferences.hdrToneMappingKey)
+    private var hdrToneMapping = "auto"
+    @AppStorage(AVPlaybackPreferences.hdrEnhancementKey)
+    private var hdrEnhancement = "auto"
+    @AppStorage(AVPlaybackPreferences.preferredAudioLanguageKey)
+    private var preferredAudioLanguage = "default"
+    @AppStorage(AVPlaybackPreferences.sdrToHDRBetaKey)
+    private var sdrToHDRBeta = false
+    @AppStorage(AVPlaybackPreferences.hdrToSDRBetaKey)
+    private var hdrToSDRBeta = false
+    @AppStorage(AVPlaybackPreferences.frameInterpolationKey)
+    private var frameInterpolation = false
 
     var body: some View {
         NavigationStack {
@@ -1333,6 +1345,9 @@ struct SettingsView: View {
     private var avPage: some View {
         subpage("音画") {
             kernelCard
+            hdrCard
+            audioLanguageCard
+            smoothnessCard
             card("倍速") {
                 HStack {
                     Text("默认播放速度")
@@ -1832,6 +1847,89 @@ struct SettingsView: View {
                 .tint(Theme.amber)
             }
             Text("自动：普通格式用系统内核（省电、画中画），MKV 等冷门格式自动切 VLC。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var hdrCard: some View {
+        card("HDR 与动态范围") {
+            avPickerRow(
+                "HDR 动态映射",
+                "按画面明暗逐帧调整亮度映射，让高光和暗部尽量不糊成一片。关掉后不再应用逐帧 HDR 元数据。",
+                selection: $hdrToneMapping,
+                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
+            Divider().opacity(0.3)
+            avPickerRow(
+                "HDR 增强层",
+                "使用片源自带的动态元数据增强层（如有）提升峰值亮度表现；关掉后限制峰值，画面更柔和。",
+                selection: $hdrEnhancement,
+                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
+            Divider().opacity(0.3)
+            avToggleRow(
+                "SDR 转 HDR（Beta）",
+                "把普通动态范围画面按高动态范围方式呈现，并轻微提亮增艳。文件型片源做色彩转换，流媒体走系统兼容方式；不会凭空增加真实细节。与下面一项互斥。",
+                isOn: Binding(
+                    get: { sdrToHDRBeta },
+                    set: { sdrToHDRBeta = $0; if $0 { hdrToSDRBeta = false } }))
+            Divider().opacity(0.3)
+            avToggleRow(
+                "HDR 转 SDR（Beta）",
+                "把 HDR 画面压到普通动态范围，适合屏幕发灰、过曝或想省电时。文件型片源做色彩转换，流媒体走系统兼容方式。与上面一项互斥。",
+                isOn: Binding(
+                    get: { hdrToSDRBeta },
+                    set: { hdrToSDRBeta = $0; if $0 { sdrToHDRBeta = false } }))
+            Text("以上在下次播放时生效，主要作用于系统内核；VLC 内核由它自己的管线处理 HDR。效果取决于片源、屏幕与系统版本。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var audioLanguageCard: some View {
+        card("音频") {
+            avPickerRow(
+                "音频首选语言",
+                "多音轨片源开始播放时自动选这一语言；没有对应音轨时用媒体默认。播放中手动切换音轨不受影响。系统与 VLC 内核都生效，下次播放时应用。",
+                selection: $preferredAudioLanguage,
+                options: [("default", "媒体默认"), ("zh", "中文"),
+                          ("yue", "粤语"), ("en", "英文"),
+                          ("ja", "日文"), ("ko", "韩文")])
+        }
+    }
+
+    private var smoothnessCard: some View {
+        card("流畅度") {
+            avToggleRow(
+                "视频补帧",
+                "系统播放器没有真正的插帧接口；开启后请求屏幕以高刷新率呈现（支持的设备，如 ProMotion），动作更跟手，但不会生成中间帧。下次播放时生效。",
+                isOn: $frameInterpolation)
+        }
+    }
+
+    private func avPickerRow(_ title: String, _ detail: String,
+                             selection: Binding<String>,
+                             options: [(String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Picker("", selection: selection) {
+                    ForEach(options, id: \.0) { value, label in
+                        Text(label).tag(value)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+            Text(detail)
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func avToggleRow(_ title: String, _ detail: String,
+                             isOn: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: isOn) { Text(title) }
+                .tint(Theme.amber)
+            Text(detail)
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
