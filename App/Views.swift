@@ -1116,6 +1116,13 @@ struct FavoritesView: View {
 }
 
 // MARK: - Settings
+//
+// 设置首页只按类合成七大板块（大卡片 + 每行摘要），点进副页看详细项：
+// 1 订阅源与网盘  2 界面与交互  3 声音与视频  4 数据与缓存
+// 5 助手与更新    6 积分与 Pro  7 关于 Muse One
+// 现有功能全部保留可达；重复入口已合并（底部栏只在「界面与交互」、
+// 媒体库/本地文件/儿童模式不再藏在「更多功能」里、重看引导只在
+// 「助手与更新」）。不含观影统计 / 剧集提醒 / 手机遥控。
 
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
@@ -1126,6 +1133,7 @@ struct SettingsView: View {
     @State private var message: String?
     @State private var speedResults: [(name: String, ms: Int?)] = []
     @State private var testing = false
+    @State private var showingAddDrive = false
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
     @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
     @AppStorage("aiEndpoint") private var aiEndpoint = "https://api.openai.com/v1/chat/completions"
@@ -1165,7 +1173,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             if parentalLock.isLocked {
-                // 儿童模式：设置整页（含源管理/删除）被 PIN 挡住。
+                // 儿童模式：设置整页（含源管理/删除）被 PIN 挡住，行为不变。
                 PINEntryView(title: "儿童模式已开启",
                              subtitle: "输入 PIN 才能进入设置") { pin in
                     parentalLock.unlock(pin: pin)
@@ -1175,12 +1183,23 @@ struct SettingsView: View {
                 .navigationTitle("设置")
             } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    statusCard
-                    sectionLabel("播放体验")
-                    experienceGrid
-                    sectionLabel("使用偏好")
-                    preferenceList
+                VStack(alignment: .leading, spacing: 14) {
+                    brandHeader
+                    sectionCard("订阅源与网盘",
+                                "antenna.radiowaves.left.and.right",
+                                sourcesSummary) { sourcesPage }
+                    sectionCard("界面与交互", "paintbrush",
+                                interfaceSummary) { interfacePage }
+                    sectionCard("声音与视频", "play.rectangle",
+                                avSummary) { avPage }
+                    sectionCard("数据与缓存", "internaldrive",
+                                dataSummary) { dataPage }
+                    sectionCard("助手与更新", "sparkles",
+                                assistantSummary) { assistantPage }
+                    sectionCard("积分与 Pro", "crown",
+                                "积分 0 · Pro 未开通，敬请期待") { proPage }
+                    sectionCard("关于 Muse One", "info.circle",
+                                "版本 \(appVersionText) · 光影之间 · 发现好电影") { aboutPage }
                     Text("Muse One 不提供内容；片源、网盘与媒体库都来自你自己的配置。")
                         .font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1192,6 +1211,8 @@ struct SettingsView: View {
             }
             .cinemaBackground()
             .navigationTitle("设置")
+            .task { await refreshCacheSize() }
+            .sheet(isPresented: $showingAddDrive) { AddDriveView() }
             .alert("提示", isPresented: Binding(
                 get: { message != nil },
                 set: { if !$0 { message = nil } }
@@ -1204,125 +1225,101 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: 首页大板块卡片 + 摘要
 
-    // MARK: Settings home (清爽首页 + 详细副页)
-    private func sectionLabel(_ t: String) -> some View {
-        Text(t).font(.footnote.bold()).foregroundStyle(.secondary)
-            .padding(.leading, 4)
-    }
-
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Theme.amberGradient).frame(width: 52, height: 52)
-                        .shadow(color: Theme.amber.opacity(0.7), radius: 14)
-                    Image(systemName: "play.fill").foregroundStyle(.black)
-                        .offset(x: 2)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("MUSE ONE").font(.headline).tracking(2)
-                    Text("光影之间 · 发现好电影")
-                        .font(.footnote).foregroundStyle(Theme.amber)
-                }
-                Spacer()
-                Label(network.statusText, systemImage: "wifi")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .lineLimit(1)
+    private var brandHeader: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(Theme.amberGradient).frame(width: 52, height: 52)
+                    .shadow(color: Theme.amber.opacity(0.7), radius: 14)
+                Image(systemName: "play.fill").foregroundStyle(.black)
+                    .offset(x: 2)
             }
-            HStack(spacing: 10) {
-                statusChip("来源", "\(store.allSites.count)")
-                statusChip("订阅", "\(store.subscriptions.count)")
-                statusChip("网盘", "\(store.drives.count)")
-                statusChip("历史", "\(store.history.count) 条")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("MUSE ONE").font(.headline).tracking(2)
+                Text("光影之间 · 发现好电影")
+                    .font(.footnote).foregroundStyle(Theme.amber)
             }
-            Text("收藏与播放历史通过 iCloud 在你的设备间同步；密钥与 PIN 只存在本机。")
+            Spacer()
+            Label(network.statusText, systemImage: "wifi")
                 .font(.footnote).foregroundStyle(.secondary)
-                .lineSpacing(3)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16).glassCard()
-    }
-
-    private func statusChip(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).font(.subheadline.bold()).foregroundStyle(Theme.amber)
-                .lineLimit(1).minimumScaleFactor(0.85)
-            Text(title).font(.caption).foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 9)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 4).padding(.vertical, 2)
     }
 
-    private var experienceGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4),
-                  spacing: 10) {
-            experienceTile("播放", "slider.horizontal.3") { playbackPage }
-            experienceTile("音画", "play.rectangle") { avPage }
-            experienceTile("操控", "hand.tap") { controlPage }
-            experienceTile("字幕", "captions.bubble") { subtitlePage }
-        }
-    }
-
-    private func experienceTile<Dest: View>(_ title: String, _ icon: String,
-                                            @ViewBuilder dest: () -> Dest) -> some View {
+    private func sectionCard<Dest: View>(_ title: String, _ icon: String,
+                                         _ summary: String,
+                                         @ViewBuilder dest: () -> Dest) -> some View {
         NavigationLink { dest() } label: {
-            VStack(spacing: 9) {
-                Image(systemName: icon).font(.title2).foregroundStyle(Theme.amber)
-                Text(title).font(.footnote.bold())
-                    .lineLimit(1).minimumScaleFactor(0.85)
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 15).glassCard()
-        }
-        .buttonStyle(.droplet)
-    }
-
-    private var preferenceList: some View {
-        VStack(spacing: 0) {
-            preferenceRow("数据与资源", "tray.full",
-                          "订阅、直播、插件、测速、发现") { dataPage }
-            Divider().opacity(0.3)
-            preferenceRow("外观与交互", "paintbrush",
-                          "深浅色、主题色、玻璃、底部栏") { appearancePage }
-            Divider().opacity(0.3)
-            preferenceRow("网盘与媒体库", "externaldrive",
-                          "扫码登录、Emby / Jellyfin / Plex、本地文件") { drivePage }
-            Divider().opacity(0.3)
-            preferenceRow("助手", "sparkles",
-                          "Muse 接口、陪看、语音回复") { assistantPage }
-            Divider().opacity(0.3)
-            preferenceRow("家庭与儿童", "figure.2.and.child.holdinghands",
-                          "儿童模式与家长锁") { MoreFeaturesView() }
-            Divider().opacity(0.3)
-            preferenceRow("关于", "info.circle",
-                          "版本说明、示例流、重看引导") { aboutPage }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 4).glassCard()
-    }
-
-    private func preferenceRow<Dest: View>(_ title: String, _ icon: String,
-                                           _ detail: String,
-                                           @ViewBuilder dest: () -> Dest) -> some View {
-        NavigationLink { dest() } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon).foregroundStyle(Theme.amber)
-                    .frame(width: 28)
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13)
+                        .fill(Theme.amber.opacity(0.16))
+                        .frame(width: 48, height: 48)
+                    Image(systemName: icon)
+                        .font(.title3).foregroundStyle(Theme.amber)
+                }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.body.weight(.semibold))
-                    Text(detail).font(.footnote).foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .lineSpacing(2)
+                    Text(title).font(.headline)
+                    Text(summary).font(.footnote).foregroundStyle(.secondary)
+                        .lineLimit(2).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.footnote.bold()).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).glassCard()
             .contentShape(Rectangle())
         }
         .buttonStyle(.droplet)
+    }
+
+    private var sourcesSummary: String {
+        if store.subscriptions.isEmpty && store.drives.isEmpty
+            && store.mediaServers.isEmpty {
+            return "添加订阅源、扫码登录网盘、连接媒体库"
+        }
+        return "\(store.subscriptions.count) 个订阅 · \(store.allSites.count) 个来源 · "
+            + "\(store.drives.count) 个网盘 · \(store.mediaServers.count) 个媒体库"
+    }
+
+    private var interfaceSummary: String {
+        let mode = appearance == "light" ? "浅色"
+            : appearance == "auto" ? "跟随系统" : "深色影院"
+        let tabs = visibleTabs.split(separator: ",").count
+        return "\(mode) · 玻璃 \(Int(glassIntensity * 100))% · 底部栏 \(tabs) 项 · 大字体"
+    }
+
+    private var avSummary: String {
+        let kernelText = kernel == "av" ? "系统" : kernel == "vlc" ? "VLC" : "自动"
+        let rateText = playbackRate == 1.0 ? "1.0x"
+            : String(format: "%.2gx", playbackRate)
+        return "内核 \(kernelText) · 默认倍速 \(rateText) · 画质增强 · 陪看\(companionMode ? "开" : "关")"
+    }
+
+    private var dataSummary: String {
+        "历史 \(store.history.count) 条 · 缓存 \(cacheSizeText) · "
+            + "儿童模式\(parentalLock.kidsMode ? "已开启" : "关")"
+    }
+
+    private var assistantSummary: String {
+        let ai = aiKey.isEmpty ? "助手未配置密钥" : "助手已配置 · \(aiModel)"
+        return "\(ai) · 版本 \(appVersionText)"
+    }
+
+    private var appVersionText: String {
+        let version = Bundle.main
+            .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? "开发版"
+        if let build = Bundle.main
+            .object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+            return "\(version)（\(build)）"
+        }
+        return version
     }
 
     private func subpage<Content: View>(_ title: String,
@@ -1334,132 +1331,81 @@ struct SettingsView: View {
         .navigationTitle(title)
     }
 
-    private var playbackPage: some View {
-        subpage("播放") {
-            skipCard
-            historyCard
-            downloadCard
-        }
-    }
+    // MARK: 1 订阅源与网盘
 
-    private var avPage: some View {
-        subpage("音画") {
-            kernelCard
-            hdrCard
-            audioLanguageCard
-            smoothnessCard
-            card("倍速") {
-                HStack {
-                    Text("默认播放速度")
-                    Spacer()
-                    Picker("", selection: $playbackRate) {
-                        ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
-                            Text(r == 1.0 ? "1.0x" : String(format: "%.2gx", r)).tag(r)
-                        }
-                    }
-                    .pickerStyle(.menu).tint(Theme.amber)
-                }
-                Text("播放中也能随时改倍速（0.5x–4x），这里是每次打开时的默认速度。音轨切换在播放器里：多音轨片源可在播放页选择音轨（系统内核）。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var controlPage: some View {
-        subpage("操控") {
-            aboutCard
-            card("手势") {
-                Label("左滑边缘返回上一页，不用点返回键", systemImage: "hand.draw")
-                Label("播放页双击左右快退 / 快进", systemImage: "backward.forward")
-                Label("按钮带水滴按压效果", systemImage: "drop")
-                Text("电视上用遥控器方向键移动焦点、确认键选择；玻璃强度等外观选项在「外观与交互」里。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var subtitlePage: some View {
-        subpage("字幕") {
-            card("在线字幕") {
-                SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
-                    .padding(.horizontal, 14).padding(.vertical, 11)
-                    .background(.white.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 12))
-                Text("填你自己的 OpenSubtitles Key 后，可在播放页在线搜索并加载字幕；Key 只存在本机。也可以在播放页粘贴 .srt / .vtt 字幕地址手动加载。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            card("音轨") {
-                Text("多音轨片源在播放页切换音轨（系统内核支持；VLC 内核暂不支持切换）。弹幕可在播放页粘贴弹幕地址加载。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var dataPage: some View {
-        subpage("数据与资源") {
+    private var sourcesPage: some View {
+        subpage("订阅源与网盘") {
             subscriptionCard
             liveCard
-            if !store.subscriptions.isEmpty { importedCard }
             pluginCard
             speedCard
+            driveCard
+            libraryCard
             discoverCard
         }
     }
 
-    private var appearancePage: some View {
-        subpage("外观与交互") {
+    // MARK: 2 界面与交互
+
+    private var interfacePage: some View {
+        subpage("界面与交互") {
             appearanceCard
+            bottomBarCard
+            interactionCard
+        }
+    }
+
+    // MARK: 3 声音与视频
+
+    private var avPage: some View {
+        subpage("声音与视频") {
+            playbackCard
+            skipCard
+            hdrCard
+            subtitleCard
+            companionCard
+        }
+    }
+
+    // MARK: 4 数据与缓存
+
+    private var dataPage: some View {
+        subpage("数据与缓存") {
+            historyCard
+            downloadCard
+            kidsCard
+        }
+    }
+
+    // MARK: 5 助手与更新
+
+    private var assistantPage: some View {
+        subpage("助手与更新") {
+            aiCard
+            voiceCard
+            updateCard
+        }
+    }
+
+    // MARK: 6 积分与 Pro（未开通，诚实标注）
+
+    private var proPage: some View {
+        subpage("积分与 Pro") {
+            pointsCard
+            proCard
+        }
+    }
+
+    // MARK: 7 关于 Muse One
+
+    private var aboutPage: some View {
+        subpage("关于 Muse One") {
+            header
             aboutCard
         }
     }
 
-    private var drivePage: some View {
-        subpage("网盘与媒体库") {
-            driveCard
-            moreFeaturesCard
-        }
-    }
-
-    private var assistantPage: some View {
-        subpage("助手") {
-            aiCard
-            card("陪看与语音") {
-                Toggle(isOn: $companionMode) {
-                    Label("Muse 陪看", systemImage: "eyes")
-                }.tint(Theme.amber)
-                Text("开着时播放页只留 Muse 本人陪你看，随剧情变情绪；播放页可随时退出陪看。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Toggle(isOn: $aiVoiceReply) {
-                    Label("语音回复", systemImage: "speaker.wave.2")
-                }.tint(Theme.amber)
-                Text("助手回复时朗读出来。语音输入在助手页点麦克风（电视除外）。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var aboutPage: some View {
-        subpage("关于") { aboutCard2 }
-    }
-
-    private var moreFeaturesCard: some View {
-        card("更多功能") {
-            NavigationLink {
-                MoreFeaturesView()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "square.grid.2x2")
-                    Text("媒体库 · 本地文件 · 儿童模式")
-                        .fontWeight(.semibold)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.bold())
-                }
-                .foregroundStyle(Theme.amber)
-                .padding(.vertical, 6)
-            }
-            .buttonStyle(.droplet)
-        }
-    }
+    // MARK: 通用小件
 
     private var header: some View {
         VStack(spacing: 8) {
@@ -1531,6 +1477,30 @@ struct SettingsView: View {
         .disabled(disabled)
     }
 
+    private func linkRow<Dest: View>(_ title: String, _ icon: String,
+                                     _ detail: String? = nil,
+                                     @ViewBuilder dest: () -> Dest) -> some View {
+        NavigationLink { dest() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundStyle(Theme.amber)
+                    .frame(width: 26)
+                Text(title).fontWeight(.semibold)
+                Spacer()
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
+    }
+
+    // MARK: 1 的卡片
+
     private var subscriptionCard: some View {
         card("订阅源") {
             field("订阅地址（单仓 / 多仓 JSON）", text: $subscriptionURL)
@@ -1558,6 +1528,28 @@ struct SettingsView: View {
                         return count > 0
                             ? "已导入 \(count) 个直播列表。"
                             : "订阅里没有可用的直播列表。"
+                    }
+                }
+                Divider().opacity(0.3)
+                Text("已导入的订阅").font(.subheadline.bold())
+                ForEach(store.subscriptions) { subscription in
+                    HStack {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .foregroundStyle(Theme.amber)
+                        VStack(alignment: .leading) {
+                            Text(subscription.name)
+                            Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            store.subscriptions.removeAll { $0.id == subscription.id }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -1600,73 +1592,6 @@ struct SettingsView: View {
         }
     }
 
-    private var driveCard: some View {
-        card("网盘") {
-            NavigationLink {
-                QRDriveLoginView()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "qrcode.viewfinder")
-                    Text("扫码登录网盘（阿里云盘 / 夸克 / 115）")
-                        .fontWeight(.semibold)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.bold())
-                }
-                .foregroundStyle(Theme.amber)
-                .padding(.vertical, 6)
-            }
-            .buttonStyle(.droplet)
-            if store.drives.isEmpty {
-                Text("还没有网盘。扫码登录后可在底部栏「网盘」里浏览播放；也可添加 AList / WebDAV。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            ForEach(store.drives) { drive in
-                HStack {
-                    Image(systemName: "externaldrive.fill")
-                        .foregroundStyle(Theme.amber)
-                    VStack(alignment: .leading) {
-                        Text(drive.name)
-                        Text(drive.kind.isQRLogin ? "\(drive.kind.rawValue) · 扫码登录"
-                                                  : drive.kind.rawValue)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(role: .destructive) {
-                        store.drives.removeAll { $0.id == drive.id }
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private var importedCard: some View {
-        card("已导入的订阅") {
-            ForEach(store.subscriptions) { subscription in
-                HStack {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .foregroundStyle(Theme.amber)
-                    VStack(alignment: .leading) {
-                        Text(subscription.name)
-                        Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button(role: .destructive) {
-                        store.subscriptions.removeAll { $0.id == subscription.id }
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
     private var pluginCard: some View {
         card("插件源") {
             amberButton("添加内置示例 JS 插件", disabled: false) {
@@ -1678,7 +1603,6 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         }
     }
-
 
     private var speedCard: some View {
         card("源测速") {
@@ -1725,27 +1649,62 @@ struct SettingsView: View {
         testing = false
     }
 
-    private var aboutCard: some View {
-        card("底部栏") {
-            Text("勾选要显示在底部栏的页面，顺序按列表排列。")
-                .font(.footnote).foregroundStyle(.secondary)
-            ForEach(AppTab.allCases) { tab in
-                Toggle(isOn: Binding(
-                    get: { visibleTabs.split(separator: ",").contains(Substring(tab.rawValue)) },
-                    set: { on in
-                        var current = visibleTabs.split(separator: ",").map(String.init)
-                        if on {
-                            if !current.contains(tab.rawValue) { current.append(tab.rawValue) }
-                        } else {
-                            current.removeAll { $0 == tab.rawValue }
-                        }
-                        visibleTabs = current.joined(separator: ",")
-                    }
-                )) {
-                    Label(tab.title, systemImage: tab.icon)
+    private var driveCard: some View {
+        card("网盘") {
+            linkRow("扫码登录网盘（阿里云盘 / 夸克 / 115）",
+                    "qrcode.viewfinder") { QRDriveLoginView() }
+            Button {
+                showingAddDrive = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "externaldrive.badge.plus")
+                        .foregroundStyle(Theme.amber).frame(width: 26)
+                    Text("添加 AList / WebDAV").fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold()).foregroundStyle(.secondary)
                 }
-                .tint(Theme.amber)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.droplet)
+            if store.drives.isEmpty {
+                Text("还没有网盘。扫码登录或添加 AList / WebDAV 后，可在底部栏「网盘」里浏览播放；百度、123 等可通过 AList 挂载。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(store.drives) { drive in
+                HStack {
+                    Image(systemName: "externaldrive.fill")
+                        .foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading) {
+                        Text(drive.name)
+                        Text(drive.kind.isQRLogin ? "\(drive.kind.rawValue) · 扫码登录"
+                                                  : drive.kind.rawValue)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        store.drives.removeAll { $0.id == drive.id }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var libraryCard: some View {
+        card("媒体库与本地文件") {
+            linkRow("媒体库（Emby / Jellyfin / Plex）", "server.rack",
+                    store.mediaServers.isEmpty
+                        ? "未添加" : "\(store.mediaServers.count) 个服务器") {
+                MediaServersView()
+            }
+            Divider().opacity(0.3)
+            linkRow("本地文件", "folder") { LocalFilesView() }
+            Text("媒体库用你自己的服务器账号登录，凭据只存在本机；本地文件是这台设备上的视频。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1760,18 +1719,7 @@ struct SettingsView: View {
         }
     }
 
-    private var aiCard: some View {
-        card("AI 助手") {
-            Text("填入任意 OpenAI 兼容接口的密钥，底部助手 Muse 页就能聊天推荐了。密钥只存在本机。")
-                .font(.footnote).foregroundStyle(.secondary)
-            field("接口地址", text: $aiEndpoint)
-            SecureField("API 密钥", text: $aiKey)
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
-            field("模型", text: $aiModel)
-        }
-    }
+    // MARK: 2 的卡片
 
     private var appearanceCard: some View {
         card("外观") {
@@ -1833,8 +1781,48 @@ struct SettingsView: View {
         }
     }
 
-    private var kernelCard: some View {
-        card("播放内核") {
+    private var bottomBarCard: some View {
+        card("底部栏") {
+            Text("勾选要显示在底部栏的页面，顺序按列表排列。")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(AppTab.allCases) { tab in
+                Toggle(isOn: Binding(
+                    get: { visibleTabs.split(separator: ",").contains(Substring(tab.rawValue)) },
+                    set: { on in
+                        var current = visibleTabs.split(separator: ",").map(String.init)
+                        if on {
+                            if !current.contains(tab.rawValue) { current.append(tab.rawValue) }
+                        } else {
+                            current.removeAll { $0 == tab.rawValue }
+                        }
+                        visibleTabs = current.joined(separator: ",")
+                    }
+                )) {
+                    Label(tab.title, systemImage: tab.icon)
+                }
+                .tint(Theme.amber)
+            }
+        }
+    }
+
+    private var interactionCard: some View {
+        card("字体与手势") {
+            Label("大字体", systemImage: "textformat.size")
+            Text("界面字体已默认放大（Dynamic Type 下限 xLarge）；在系统设置里把字体调得更大，这里会自动跟随，不会变小。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider().opacity(0.3)
+            Label("左滑边缘返回上一页，不用点返回键", systemImage: "hand.draw")
+            Label("播放页双击左右快退 / 快进", systemImage: "backward.forward")
+            Label("按钮带水滴按压效果", systemImage: "drop")
+            Text("电视上用遥控器方向键移动焦点、确认键选择。发现页的海报布局与排序在发现页顶部直接调整。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: 3 的卡片
+
+    private var playbackCard: some View {
+        card("播放内核与倍速") {
             HStack {
                 Text("内核选择")
                 Spacer()
@@ -1848,88 +1836,18 @@ struct SettingsView: View {
             }
             Text("自动：普通格式用系统内核（省电、画中画），MKV 等冷门格式自动切 VLC。")
                 .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    private var hdrCard: some View {
-        card("HDR 与动态范围") {
-            avPickerRow(
-                "HDR 动态映射",
-                "按画面明暗逐帧调整亮度映射，让高光和暗部尽量不糊成一片。关掉后不再应用逐帧 HDR 元数据。",
-                selection: $hdrToneMapping,
-                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
             Divider().opacity(0.3)
-            avPickerRow(
-                "HDR 增强层",
-                "使用片源自带的动态元数据增强层（如有）提升峰值亮度表现；关掉后限制峰值，画面更柔和。",
-                selection: $hdrEnhancement,
-                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
-            Divider().opacity(0.3)
-            avToggleRow(
-                "SDR 转 HDR（Beta）",
-                "把普通动态范围画面按高动态范围方式呈现，并轻微提亮增艳。文件型片源做色彩转换，流媒体走系统兼容方式；不会凭空增加真实细节。与下面一项互斥。",
-                isOn: Binding(
-                    get: { sdrToHDRBeta },
-                    set: { sdrToHDRBeta = $0; if $0 { hdrToSDRBeta = false } }))
-            Divider().opacity(0.3)
-            avToggleRow(
-                "HDR 转 SDR（Beta）",
-                "把 HDR 画面压到普通动态范围，适合屏幕发灰、过曝或想省电时。文件型片源做色彩转换，流媒体走系统兼容方式。与上面一项互斥。",
-                isOn: Binding(
-                    get: { hdrToSDRBeta },
-                    set: { hdrToSDRBeta = $0; if $0 { sdrToHDRBeta = false } }))
-            Text("以上在下次播放时生效，主要作用于系统内核；VLC 内核由它自己的管线处理 HDR。效果取决于片源、屏幕与系统版本。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    private var audioLanguageCard: some View {
-        card("音频") {
-            avPickerRow(
-                "音频首选语言",
-                "多音轨片源开始播放时自动选这一语言；没有对应音轨时用媒体默认。播放中手动切换音轨不受影响。系统与 VLC 内核都生效，下次播放时应用。",
-                selection: $preferredAudioLanguage,
-                options: [("default", "媒体默认"), ("zh", "中文"),
-                          ("yue", "粤语"), ("en", "英文"),
-                          ("ja", "日文"), ("ko", "韩文")])
-        }
-    }
-
-    private var smoothnessCard: some View {
-        card("流畅度") {
-            avToggleRow(
-                "视频补帧",
-                "系统播放器没有真正的插帧接口；开启后请求屏幕以高刷新率呈现（支持的设备，如 ProMotion），动作更跟手，但不会生成中间帧。下次播放时生效。",
-                isOn: $frameInterpolation)
-        }
-    }
-
-    private func avPickerRow(_ title: String, _ detail: String,
-                             selection: Binding<String>,
-                             options: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(title)
+                Text("默认播放速度")
                 Spacer()
-                Picker("", selection: selection) {
-                    ForEach(options, id: \.0) { value, label in
-                        Text(label).tag(value)
+                Picker("", selection: $playbackRate) {
+                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                        Text(r == 1.0 ? "1.0x" : String(format: "%.2gx", r)).tag(r)
                     }
                 }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
+                .pickerStyle(.menu).tint(Theme.amber)
             }
-            Text(detail)
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    private func avToggleRow(_ title: String, _ detail: String,
-                             isOn: Binding<Bool>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: isOn) { Text(title) }
-                .tint(Theme.amber)
-            Text(detail)
+            Text("播放中也能随时改倍速（0.5x–4x），这里是每次打开时的默认速度。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -1969,21 +1887,127 @@ struct SettingsView: View {
         }
     }
 
+    /// 画质增强六项合在一张卡里：HDR 动态映射 / HDR 增强层 /
+    /// 音频首选语言 / SDR 转 HDR / HDR 转 SDR / 视频补帧。
+    private var hdrCard: some View {
+        card("画质增强 · HDR 与动态范围") {
+            avPickerRow(
+                "HDR 动态映射",
+                "按画面明暗逐帧调整亮度映射，让高光和暗部尽量不糊成一片。关掉后不再应用逐帧 HDR 元数据。",
+                selection: $hdrToneMapping,
+                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
+            Divider().opacity(0.3)
+            avPickerRow(
+                "HDR 增强层",
+                "使用片源自带的动态元数据增强层（如有）提升峰值亮度表现；关掉后限制峰值，画面更柔和。",
+                selection: $hdrEnhancement,
+                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
+            Divider().opacity(0.3)
+            avPickerRow(
+                "音频首选语言",
+                "多音轨片源开始播放时自动选这一语言；没有对应音轨时用媒体默认。播放中手动切换音轨不受影响。系统与 VLC 内核都生效，下次播放时应用。",
+                selection: $preferredAudioLanguage,
+                options: [("default", "媒体默认"), ("zh", "中文"),
+                          ("yue", "粤语"), ("en", "英文"),
+                          ("ja", "日文"), ("ko", "韩文")])
+            Divider().opacity(0.3)
+            avToggleRow(
+                "SDR 转 HDR（Beta）",
+                "把普通动态范围画面按高动态范围方式呈现，并轻微提亮增艳。文件型片源做色彩转换，流媒体走系统兼容方式；不会凭空增加真实细节。与下面一项互斥。",
+                isOn: Binding(
+                    get: { sdrToHDRBeta },
+                    set: { sdrToHDRBeta = $0; if $0 { hdrToSDRBeta = false } }))
+            Divider().opacity(0.3)
+            avToggleRow(
+                "HDR 转 SDR（Beta）",
+                "把 HDR 画面压到普通动态范围，适合屏幕发灰、过曝或想省电时。文件型片源做色彩转换，流媒体走系统兼容方式。与上面一项互斥。",
+                isOn: Binding(
+                    get: { hdrToSDRBeta },
+                    set: { hdrToSDRBeta = $0; if $0 { sdrToHDRBeta = false } }))
+            Divider().opacity(0.3)
+            avToggleRow(
+                "视频补帧",
+                "系统播放器没有真正的插帧接口；开启后请求屏幕以高刷新率呈现（支持的设备，如 ProMotion），动作更跟手，但不会生成中间帧。下次播放时生效。",
+                isOn: $frameInterpolation)
+            Text("以上在下次播放时生效，主要作用于系统内核；VLC 内核由它自己的管线处理 HDR。效果取决于片源、屏幕与系统版本。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func avPickerRow(_ title: String, _ detail: String,
+                             selection: Binding<String>,
+                             options: [(String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Picker("", selection: selection) {
+                    ForEach(options, id: \.0) { value, label in
+                        Text(label).tag(value)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+            Text(detail)
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func avToggleRow(_ title: String, _ detail: String,
+                             isOn: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: isOn) { Text(title) }
+                .tint(Theme.amber)
+            Text(detail)
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var subtitleCard: some View {
+        card("字幕与音轨") {
+            SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 12))
+            Text("填你自己的 OpenSubtitles Key 后，可在播放页在线搜索并加载字幕；Key 只存在本机。也可以在播放页粘贴 .srt / .vtt 字幕地址手动加载。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider().opacity(0.3)
+            Text("多音轨片源在播放页切换音轨（系统内核支持；VLC 内核按上面的音频首选语言自动选轨）。弹幕可在播放页粘贴弹幕地址加载。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var companionCard: some View {
+        card("陪看") {
+            Toggle(isOn: $companionMode) {
+                Label("Muse 陪看", systemImage: "eyes")
+            }.tint(Theme.amber)
+            Text("开着时播放页只留 Muse 本人陪你看，随剧情变情绪；播放页可随时退出陪看。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: 4 的卡片
+
+    private var historyCard: some View {
+        card("播放历史") {
+            linkRow("播放历史", "clock.arrow.circlepath",
+                    store.history.isEmpty ? "暂无记录" : "\(store.history.count) 条") {
+                PlaybackHistoryView()
+            }
+            if let latest = store.history.first {
+                Text("最近在看：\(latest.item.title) · \(latest.episodeTitle)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
     private var downloadCard: some View {
         card("下载与缓存") {
-            NavigationLink {
-                DownloadsView()
-            } label: {
-                HStack {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .foregroundStyle(Theme.amber)
-                    Text("我的下载")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.droplet)
+            linkRow("我的下载", "arrow.down.circle.fill") { DownloadsView() }
             Toggle(isOn: $wifiOnlyCache) {
                 Label("仅 Wi-Fi 下缓存", systemImage: "wifi")
             }
@@ -2040,66 +2064,163 @@ struct SettingsView: View {
         cacheSizeText = CacheManager.formattedSize(size)
     }
 
-    private var historyCard: some View {
-        card("播放历史") {
-            NavigationLink {
-                PlaybackHistoryView()
-            } label: {
-                HStack {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .foregroundStyle(Theme.amber)
-                    Text("播放历史")
-                    Spacer()
-                    Text(store.history.isEmpty ? "暂无记录" : "\(store.history.count) 条")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+    private var kidsCard: some View {
+        card("家庭与儿童") {
+            linkRow("儿童模式 / 家长锁", "lock.shield",
+                    parentalLock.kidsMode ? "已开启" : "关") {
+                KidsModeView()
             }
-            .buttonStyle(.droplet)
-            if let latest = store.history.first {
-                Text("最近在看：\(latest.item.title) · \(latest.episodeTitle)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            Text("开启后底部栏隐藏点播源、搜索、直播、网盘、媒体库入口，设置页需要 PIN 才能进，本地文件不能删除。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    private var aboutCard2: some View {
+    // MARK: 5 的卡片
+
+    private var aiCard: some View {
+        card("AI 助手") {
+            Text("填入任意 OpenAI 兼容接口的密钥，底部助手 Muse 页就能聊天推荐了。密钥只存在本机。")
+                .font(.footnote).foregroundStyle(.secondary)
+            field("接口地址", text: $aiEndpoint)
+            SecureField("API 密钥", text: $aiKey)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
+            field("模型", text: $aiModel)
+        }
+    }
+
+    private var voiceCard: some View {
+        card("语音") {
+            Toggle(isOn: $aiVoiceReply) {
+                Label("语音回复", systemImage: "speaker.wave.2")
+            }.tint(Theme.amber)
+            Text("助手回复时朗读出来。语音输入在助手页点麦克风（电视除外）；陪看开关在「声音与视频」里。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var updateCard: some View {
+        card("更新与引导") {
+            HStack {
+                Label("当前版本", systemImage: "number.circle")
+                Spacer()
+                Text(appVersionText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                message = "当前是开发版 \(appVersionText)。应用内暂无更新通道，新版本会通过 TestFlight / App Store 推送，到时在那里更新即可。"
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(Theme.amber).frame(width: 26)
+                    Text("检查更新").fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            Divider().opacity(0.3)
+            Button {
+                hasSeenOnboarding = false
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(Theme.amber).frame(width: 26)
+                    Text("重看新手引导").fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+        }
+    }
+
+    // MARK: 6 的卡片（未开通付费，不做假支付）
+
+    private var pointsCard: some View {
+        card("积分") {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("0").font(.largeTitle.bold()).foregroundStyle(Theme.amber)
+                Text("积分余额").foregroundStyle(.secondary)
+                Spacer()
+                Text("未开通")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Theme.amber.opacity(0.16), in: Capsule())
+                    .foregroundStyle(Theme.amber)
+            }
+            Text("积分系统还没开通，现在的余额就是 0，也没有任何获取或兑换入口。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider().opacity(0.3)
+            Text("获取方式（规划中）").font(.subheadline.bold())
+            Label("每日签到、观影时长、邀请好友等，正式规则上线时公布",
+                  systemImage: "gift")
+                .font(.footnote).foregroundStyle(.secondary)
+            Label("积分可兑换什么，也等正式上线时一并说明",
+                  systemImage: "arrow.left.arrow.right")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var proCard: some View {
+        card("Muse One Pro") {
+            Text("Pro 还没开通付费，这里只是先把规划中的权益列出来看看，不会扣款，也没有「已购买」状态。")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach([
+                ("画质增强进阶档", "更细的 HDR / 动态范围调节（规划中）"),
+                ("陪看与语音进阶", "更丰富的陪看情绪与语音对话（规划中）"),
+                ("专属主题与图标", "更多界面主题与应用图标（规划中）"),
+                ("多设备同步进阶", "更多设置的跨设备同步（规划中）"),
+            ], id: \.0) { title, detail in
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal")
+                        .foregroundStyle(Theme.amber).frame(width: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).fontWeight(.semibold)
+                        Text(detail).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 2)
+            }
+            Button {} label: {
+                Text("敬请期待").fontWeight(.semibold)
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+            }
+            .buttonStyle(.droplet)
+            .disabled(true)
+            Text("正式上线前，现有功能全部可用、不受影响；权益内容以正式版为准。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: 7 的卡片
+
+    private var aboutCard: some View {
         card("关于") {
-            NavigationLink {
+            HStack {
+                Label("版本", systemImage: "number.circle")
+                Spacer()
+                Text(appVersionText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            linkRow("播放 Apple 官方 HLS 示例流", "play.circle") {
                 PlayerView(
                     title: "Apple 示例流",
                     urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
                 )
-            } label: {
-                HStack {
-                    Image(systemName: "play.circle")
-                        .foregroundStyle(Theme.amber)
-                    Text("播放 Apple 官方 HLS 示例")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                }
             }
-            .buttonStyle(.droplet)
-            Button {
-                hasSeenOnboarding = false
-            } label: {
-                HStack {
-                    Image(systemName: "sparkles")
-                        .foregroundStyle(Theme.amber)
-                    Text("重看新手引导")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.droplet)
+            Text("收藏与播放历史通过 iCloud 在你的设备间同步；密钥与 PIN 只存在本机。")
+                .font(.footnote).foregroundStyle(.secondary)
             Text("Muse One 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
