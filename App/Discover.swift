@@ -70,7 +70,8 @@ struct DiscoverView: View {
                             id: \.0) { value, label in
                         Button(label) { layout = value }
                             .font(.caption.bold())
-                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
                             .background(layout == value
                                         ? Theme.amber : Color.white.opacity(0.1),
                                         in: Capsule())
@@ -116,6 +117,9 @@ struct DiscoverView: View {
                                             Text(item.title)
                                                 .font(.largeTitle.bold())
                                                 .foregroundStyle(.white)
+                                                .multilineTextAlignment(.center)
+                                                .lineLimit(2)
+                                                .padding(.horizontal, 20)
                                             Text([item.year,
                                                   item.rating.map { "评分 " + $0 }]
                                                 .compactMap { $0 }
@@ -156,9 +160,10 @@ struct DiscoverView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(item.title).font(.headline)
+                                            .lineLimit(2)
                                         Text([item.year, item.rating.map { "评分 " + $0 }]
                                             .compactMap { $0 }.joined(separator: " · "))
-                                            .font(.caption)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -339,7 +344,7 @@ struct DiscoverCard: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topTrailing) {
                 AsyncImage(url: URL(string: item.poster ?? "")) { image in
                     image.resizable().scaledToFill()
@@ -361,11 +366,11 @@ struct DiscoverCard: View {
                 }
             }
             Text(item.title)
-                .font(.subheadline)
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(focused ? Theme.amber : .primary)
                 .lineLimit(1)
             if let year = item.year {
-                Text(year).font(.caption)
+                Text(year).font(.footnote)
                     .foregroundStyle(.secondary)
             }
         }
