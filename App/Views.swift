@@ -1156,6 +1156,8 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate: Double = 1.0
     @AppStorage("companionMode") private var companionMode = true
     @AppStorage("aiVoiceReply") private var aiVoiceReply = false
+    @AppStorage("aiMemory") private var aiMemory = ""
+    @AppStorage("companionWhisper") private var companionWhisper = true
     @AppStorage("openSubtitlesKey") private var openSubtitlesKey = ""
     @AppStorage(AVPlaybackPreferences.hdrToneMappingKey)
     private var hdrToneMapping = "auto"
@@ -1307,7 +1309,9 @@ struct SettingsView: View {
     }
 
     private var assistantSummary: String {
-        let ai = aiKey.isEmpty ? "助手未配置密钥" : "助手已配置 · \(aiModel)"
+        let ai = aiKey.isEmpty
+            ? "Muse 本地陪看与推荐可用 · 大模型未配置"
+            : "Muse 本地能力 + 大模型 \(aiModel)"
         return "\(ai) · 版本 \(appVersionText)"
     }
 
@@ -1983,7 +1987,12 @@ struct SettingsView: View {
             Toggle(isOn: $companionMode) {
                 Label("Muse 陪看", systemImage: "eyes")
             }.tint(Theme.amber)
-            Text("开着时播放页只留 Muse 本人陪你看，随剧情变情绪；播放页可随时退出陪看。")
+            Text("开着时播放页只留 Muse 本人陪你看，随剧情变情绪；点他聊天，点 × 退出，角落小小的他点一下叫回来。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Toggle(isOn: $companionWhisper) {
+                Label("陪看悄悄话", systemImage: "text.bubble")
+            }.tint(Theme.amber)
+            Text("开场、紧张、快看完、暂停、深夜时，他偶尔飘一句就走，不刷屏。关掉就只陪着、不说话。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -2078,15 +2087,57 @@ struct SettingsView: View {
     // MARK: 5 的卡片
 
     private var aiCard: some View {
-        card("AI 助手") {
-            Text("填入任意 OpenAI 兼容接口的密钥，底部助手 Muse 页就能聊天推荐了。密钥只存在本机。")
+        card("Muse 本人 · Muse One 独有") {
+            Text("别家播放器没有他：底栏中间、助手页、陪看画面里是同一个 Muse，陪你看片、记得你的口味和进度。记忆只存在这台设备上，不上云。")
                 .font(.footnote).foregroundStyle(.secondary)
-            field("接口地址", text: $aiEndpoint)
-            SecureField("API 密钥", text: $aiKey)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("不用填 Key 就能用")
+                    .font(.subheadline.bold()).foregroundStyle(Theme.amber)
+                ForEach(AssistantPhrases.localAbilities, id: \.self) { line in
+                    Label(line, systemImage: "checkmark.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Divider().opacity(0.3)
+            Text(AssistantPhrases.keyAbilities)
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                Label(aiKey.isEmpty ? "大模型未配置" : "大模型已配置",
+                      systemImage: aiKey.isEmpty
+                          ? "key.slash" : "key.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(aiKey.isEmpty ? .secondary : Theme.amber)
+                Spacer()
+                if !aiKey.isEmpty {
+                    Text(aiModel).font(.footnote)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            field("接口地址（OpenAI 兼容）", text: $aiEndpoint)
+            SecureField("API 密钥（你自己的，只存本机）", text: $aiKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)))
             field("模型", text: $aiModel)
+            Divider().opacity(0.3)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("他记得的偏好")
+                    .font(.subheadline.bold()).foregroundStyle(Theme.amber)
+                Text(aiMemory.isEmpty
+                     ? "还没有。在助手页说「记住我喜欢科幻」，他就记下；只存在这台设备上。"
+                     : aiMemory)
+                    .font(.footnote).foregroundStyle(.secondary)
+                if !aiMemory.isEmpty {
+                    Button(role: .destructive) {
+                        aiMemory = ""
+                        message = "偏好记忆已清除，Muse 不记得你的口味了。"
+                    } label: {
+                        Label("让他忘掉偏好", systemImage: "trash")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.droplet)
+                }
+            }
         }
     }
 
@@ -2095,7 +2146,7 @@ struct SettingsView: View {
             Toggle(isOn: $aiVoiceReply) {
                 Label("语音回复", systemImage: "speaker.wave.2")
             }.tint(Theme.amber)
-            Text("助手回复时朗读出来。语音输入在助手页点麦克风（电视除外）；陪看开关在「声音与视频」里。")
+            Text("Muse 回复时朗读出来；语音输入在助手页点麦克风，说「暂停」「下一集」也能控制播放（电视除外）。陪看与悄悄话开关在「声音与视频」里。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -2407,7 +2458,8 @@ struct ResolvePlayView: View {
                         urlString: resolved.url
                     ),
                     headers: resolved.headers,
-                    onEnded: { playNext() }
+                    onEnded: { playNext() },
+                    onPrevious: { playPrevious() }
                 )
                 .id(episode.urlString)
               }
@@ -2438,6 +2490,16 @@ struct ResolvePlayView: View {
             }
         }
     }
+    /// 助手「上一集」：同线路往前一集。
+    private func playPrevious() {
+        guard let group = item.episodeGroups.first(where: {
+            $0.source == episode.sourceName
+        }), let index = group.episodes.firstIndex(where: {
+            $0.urlString == episode.urlString
+        }), index > 0 else { return }
+        episode = group.episodes[index - 1]
+    }
+
     /// Auto-play the next episode in the same source group.
     private func playNext() {
         guard let group = item.episodeGroups.first(where: {
@@ -2490,6 +2552,7 @@ struct AvatarVideoView: View {
     /// When set ("avatar" idle / "avatar-playing" / "avatar-working"),
     /// stay in this mood instead of rotating (companion mode linkage).
     var fixedMood: String? = nil
+    @ObservedObject private var presence = MusePresence.shared
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
     /// Muse's moods: idle （发呆）, working （工作）, playing （玩耍）, making.
@@ -2508,10 +2571,16 @@ struct AvatarVideoView: View {
         }
         .onAppear { playMood() }
         .onChange(of: fixedMood) { _, _ in playMood() }
+        .onChange(of: presence.mood) { _, _ in
+            // 底栏的 Muse 与助手页/陪看是同一个他：思考、陪看
+            // 紧张时，底栏形象跟着变；没事时自由轮换。
+            if fixedMood == nil { playMood() }
+        }
         .task {
             // Switch mood every ~20 seconds, like the chat avatar.
             while !Task.isCancelled && fixedMood == nil {
                 try? await Task.sleep(for: .seconds(20))
+                guard presence.moodOverride == nil else { continue }
                 moodIndex = (moodIndex + 1) % moods.count
                 playMood()
             }
@@ -2520,7 +2589,10 @@ struct AvatarVideoView: View {
     }
 
     private func playMood() {
-        guard let url = Bundle.main.url(forResource: fixedMood ?? moods[moodIndex],
+        let resource = fixedMood
+            ?? presence.moodOverride?.rawValue
+            ?? moods[moodIndex]
+        guard let url = Bundle.main.url(forResource: resource,
                                         withExtension: "mp4") else { return }
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer()
