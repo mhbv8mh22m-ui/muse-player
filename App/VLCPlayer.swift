@@ -175,36 +175,42 @@ struct VLCPlayerView: UIViewRepresentable {
 
         func applyTrack(_ command: VLCTrackCommand) {
             guard let player else { return }
+            // VLCKit 4.0 轨道 API：audioTracks/textTracks + selectedExclusively；
+            // index 是列表位置，-1 = 关闭（deselectAll）。
             switch command.kind {
             case .audio:
-                player.currentAudioTrackIndex = command.index
+                if command.index < 0 {
+                    player.deselectAllAudioTracks()
+                } else if player.audioTracks.indices
+                    .contains(Int(command.index)) {
+                    player.audioTracks[Int(command.index)]
+                        .selectedExclusively = true
+                }
             case .subtitle:
-                player.currentVideoSubTitleIndex = command.index
+                if command.index < 0 {
+                    player.deselectAllTextTracks()
+                } else if player.textTracks.indices
+                    .contains(Int(command.index)) {
+                    player.textTracks[Int(command.index)]
+                        .selectedExclusively = true
+                }
             }
             reportTracks()
         }
 
-        func mediaPlayerStateChanged(_ aNotification: Notification) {
-            guard let player else { return }
-            switch player.state {
+        // VLCKit 4.0 代理：状态直接传枚举，缓冲走单独回调；
+        // 没有 buffering/ended 状态（播完以 stopped 到达）。
+        func mediaPlayerStateChanged(_ newState: VLCMediaPlayerState) {
+            switch newState {
             case .playing:
                 hasPlayed = true
                 seekToPendingStartIfNeeded()
                 reportTracks()
-            case .buffering:
-                // 播起来之后又缓冲 = 卡顿（限频上报，防刷屏）。
-                if hasPlayed,
-                   Date().timeIntervalSince(lastStallReport) > 5 {
-                    lastStallReport = Date()
-                    onStall?()
-                }
             case .error:
                 if !errorReported {
                     errorReported = true
                     onError?()
                 }
-            case .ended:
-                if hasPlayed { onEnded?() }
             case .stopped:
                 // 没播起来就停 = 加载失败；播完停 = 正常结束。
                 if hasPlayed {
@@ -218,12 +224,21 @@ struct VLCPlayerView: UIViewRepresentable {
             }
         }
 
+        func mediaPlayerBufferingChanged(_ progress: Float) {
+            // 播起来之后又缓冲 = 卡顿（限频上报，防刷屏）。
+            guard hasPlayed, progress < 1,
+                  Date().timeIntervalSince(lastStallReport) > 5
+            else { return }
+            lastStallReport = Date()
+            onStall?()
+        }
+
         func mediaPlayerTimeChanged(_ aNotification: Notification) {
             guard let player,
                   Date().timeIntervalSince(lastTimeReport) > 0.9
             else { return }
             lastTimeReport = Date()
-            let position = Double(player.time?.intValue ?? 0) / 1000
+            let position = Double(player.time.intValue) / 1000
             let duration = Double(player.media?.length.intValue ?? 0) / 1000
             if position > 0 || duration > 0 {
                 onTime?(position, duration)
@@ -237,39 +252,33 @@ struct VLCPlayerView: UIViewRepresentable {
                   length > 0 else { return }
             let target = pendingStartSeconds
             pendingStartSeconds = 0
-            player.position = Float(min(0.99,
-                                        target / (Double(length) / 1000)))
+            player.position = min(0.99,
+                                  target / (Double(length) / 1000))
         }
 
         private func reportTracks() {
             guard let player else { return }
-            func tracks(names: [Any]?, indexes: [Any]?,
-                        current: Int32,
+            // VLCKit 4.0：轨道对象带 trackName/isSelected，
+            // index 用列表位置（切换时按位置选，见 applyTrack）。
+            func tracks(_ list: [VLCMediaPlayer.Track],
                         kind: PlaybackTrackKind) -> [PlaybackTrackInfo] {
-                let names = names ?? []
-                let indexes = indexes ?? []
-                return names.enumerated().compactMap { offset, rawName in
-                    guard offset < indexes.count,
-                          let number = indexes[offset] as? NSNumber
-                    else { return nil }
-                    let index = number.int32Value
-                    // VLC 用 -1 表示「禁用」轨，界面上叫「关闭」。
-                    let name = index < 0 ? "关闭"
-                        : String(describing: rawName)
-                    return PlaybackTrackInfo(
-                        kind: kind, index: index, name: name,
-                        isSelected: index == current)
+                var result = list.enumerated().map { offset, track in
+                    PlaybackTrackInfo(
+                        kind: kind, index: Int32(offset),
+                        name: track.trackName.isEmpty
+                            ? "轨道 \(offset + 1)" : track.trackName,
+                        isSelected: track.isSelected)
                 }
+                if kind == .subtitle, !result.isEmpty {
+                    result.insert(PlaybackTrackInfo(
+                        kind: kind, index: -1, name: "关闭",
+                        isSelected: !result.contains { $0.isSelected }),
+                        at: 0)
+                }
+                return result
             }
-            onTracks?(
-                tracks(names: player.audioTrackNames,
-                       indexes: player.audioTrackIndexes,
-                       current: player.currentAudioTrackIndex,
-                       kind: .audio),
-                tracks(names: player.videoSubTitlesNames,
-                       indexes: player.videoSubTitlesIndexes,
-                       current: player.currentVideoSubTitleIndex,
-                       kind: .subtitle))
+            onTracks?(tracks(player.audioTracks, kind: .audio),
+                      tracks(player.textTracks, kind: .subtitle))
         }
     }
 }
