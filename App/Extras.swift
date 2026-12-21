@@ -141,6 +141,8 @@ final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
     @Published var records: [DownloadRecord] = []
     @Published var progress: [UUID: Double] = [:]
+    /// Set when a download was refused (e.g. Wi-Fi-only while on cellular).
+    @Published var blockedMessage: String?
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: "downloads"),
@@ -154,13 +156,25 @@ final class DownloadManager: ObservableObject {
     func download(title: String, urlString: String,
                   headers: [String: String] = [:]) {
         guard let url = URL(string: urlString) else { return }
+        // 仅 Wi-Fi 下缓存/下载: refuse to start on cellular when enabled.
+        guard CachePreferences.canCacheNow else {
+            blockedMessage = "已开启「仅 Wi-Fi 下缓存」，当前是\(NetworkMonitor.shared.statusText)，连上 Wi-Fi 后再下载，或在设置里关闭该开关。"
+            return
+        }
+        blockedMessage = nil
         let record = DownloadRecord(
             title: title,
             fileName: UUID().uuidString + "." + (url.pathExtension.isEmpty ? "mp4" : url.pathExtension)
         )
         var request = URLRequest(url: url)
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        let task = URLSession.shared.downloadTask(with: request) { [weak self] temp, _, _ in
+        // Belt and braces: the session itself also refuses cellular data
+        // while Wi-Fi-only is on (covers Wi-Fi dropping mid-download).
+        let config = URLSessionConfiguration.default
+        config.allowsCellularAccess = !CachePreferences.wifiOnly
+        let session = URLSession(configuration: config)
+        let task = session.downloadTask(with: request) { [weak self] temp, _, _ in
+            defer { session.finishTasksAndInvalidate() }
             guard let temp else { return }
             try? FileManager.default.moveItem(at: temp, to: record.fileURL)
             Task { @MainActor in
@@ -222,5 +236,13 @@ struct DownloadsView: View {
         }
         .cinemaBackground()
         .navigationTitle("下载")
+        .alert("无法下载", isPresented: Binding(
+            get: { manager.blockedMessage != nil },
+            set: { if !$0 { manager.blockedMessage = nil } }
+        )) {
+            Button("好") { manager.blockedMessage = nil }
+        } message: {
+            Text(manager.blockedMessage ?? "")
+        }
     }
 }
