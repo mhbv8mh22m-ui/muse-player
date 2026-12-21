@@ -2,8 +2,16 @@
 # Archive iOS + tvOS and upload to TestFlight using App Store Connect API key.
 # Required env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (contents of .p8), TEAM_ID
 set -eu
+for v in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY TEAM_ID; do
+  eval "val=\${$v:-}"
+  if [ -z "$val" ]; then echo "::error::Missing required secret $v (GitHub Settings > Secrets > Actions)"; exit 1; fi
+done
+xcodebuild -version
 mkdir -p ~/.appstoreconnect/private_keys
-printf '%s' "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+# Accept the .p8 pasted either as real multiline text or with literal \n escapes
+python3 -c "import os; k=os.environ['ASC_PRIVATE_KEY'].replace('\\n','\n'); open(os.path.expanduser('~/.appstoreconnect/private_keys/AuthKey_%s.p8'%os.environ['ASC_KEY_ID']),'w').write(k if k.endswith('\n') else k+'\n')"
+chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+grep -q "BEGIN PRIVATE KEY" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 || { echo "::error::ASC_PRIVATE_KEY does not look like a .p8 private key"; exit 1; }
 python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
 python3 - <<'PYEOF'
 import json, subprocess, os
@@ -36,10 +44,12 @@ ls assets/splash-[0-9]*.b64 | sort -V | xargs cat | base64 -d > App/splash.mp4
 ls assets/splash-tv-*.b64 | sort -V | xargs cat | base64 -d > App/splash-tv.mp4
 brew install xcodegen >/dev/null 2>&1 || true
 # Inject team id and a unique build number (TestFlight rejects duplicate builds)
-sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.yml
-if [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
-  sed -i '' "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"$GITHUB_RUN_NUMBER\"/" project.yml
-fi
+sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.yml
+# Unique, ever-increasing build number (TestFlight rejects duplicates).
+# Offset by 100 so a first release run never collides with a manual build 1.
+BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1}))
+sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
+echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $TEAM_ID"
 xcodegen generate
 AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS"; do
@@ -56,10 +66,12 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 <key>teamID</key><string>$TEAM_ID</string>
 <key>signingStyle</key><string>automatic</string>
 <key>uploadSymbols</key><true/>
+<key>stripSwiftSymbols</key><true/>
+<key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
   echo "=== Uploading $scheme to TestFlight ==="
   xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
     -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH
 done
-echo "ALL UPLOADED"
+echo "ALL UPLOADED - builds now process in App Store Connect (usually 5-30 min), then add internal testers under TestFlight"
