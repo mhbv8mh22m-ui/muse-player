@@ -90,7 +90,7 @@ struct AIChatView: View {
                 }
 
                 if apiKey.isEmpty {
-                    Text("先在「设置 → AI 助手」填入你的 API 密钥，就能和我聊天了。")
+                    Text("先在「设置 → 助手与更新」填入你的 API 密钥，就能和我聊天了。")
                         .font(.footnote)
                         .foregroundStyle(Theme.amber)
                         .lineSpacing(2)
@@ -231,7 +231,7 @@ struct AIChatView: View {
 
         guard !apiKey.isEmpty else {
             messages.append(("assistant",
-                             "我还没连上大脑呢。去「设置 → AI 助手」填一下 API 密钥，我就能回答了。"))
+                             "我还没连上大脑呢。去「设置 → 助手与更新」填一下 API 密钥，我就能回答了。"))
             return
         }
 
