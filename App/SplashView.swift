@@ -5,9 +5,10 @@ import AppKit
 #endif
 
 /// Launch animation: Muse walks out of the icon, climbs onto the
-/// MUSE letters and sits down. The 10s video plays at 1.8x so the
-/// whole animation (footsteps + slogan) finishes in ~5.6s, then the
-/// app fades to the main interface. Tap to skip.
+/// MUSE letters and sits down. The bundled video is pre-edited to
+/// 5.6s: normal-speed footsteps while walking, then a short music
+/// sting as the slogan text appears (no voice-over). Plays at 1x,
+/// then the app fades to the main interface. Tap to skip.
 struct SplashView: View {
     var body: some View {
         ZStack {
@@ -37,13 +38,12 @@ private struct SplashVideo: NSViewRepresentable {
         view.layer?.backgroundColor = NSColor.black.cgColor
         let player = AVPlayer(url: url)
         player.isMuted = false
-        player.currentItem?.audioTimePitchAlgorithm = .spectral
         let layer = AVPlayerLayer(player: player)
         layer.videoGravity = .resizeAspectFill
         view.layer?.addSublayer(layer)
         context.coordinator.player = player
         context.coordinator.layer = layer
-        player.rate = 1.8
+        player.play()
         return view
     }
 
@@ -67,13 +67,12 @@ private struct SplashVideo: UIViewRepresentable {
         view.backgroundColor = .black
         let player = AVPlayer(url: url)
         player.isMuted = false
-        player.currentItem?.audioTimePitchAlgorithm = .spectral
         let layer = AVPlayerLayer(player: player)
         layer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(layer)
         context.coordinator.player = player
         context.coordinator.layer = layer
-        player.rate = 1.8
+        player.play()
         return view
     }
 
