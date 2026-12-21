@@ -12,6 +12,8 @@ struct PlayerView: View {
     /// Headers returned by a plugin's play() (Referer / User-Agent ...).
     var headers: [String: String] = [:]
     var onEnded: (() -> Void)?
+    /// 上一集（助手「上一集」指令用）；无选集上下文时为 nil。
+    var onPrevious: (() -> Void)?
 
     @EnvironmentObject private var store: Store
     @State private var player: AVPlayer?
@@ -30,6 +32,15 @@ struct PlayerView: View {
     @State private var danmakuURL = ""
     @State private var showDanmakuPrompt = false
     @AppStorage("companionMode") private var companion = true
+    @AppStorage("companionWhisper") private var companionWhisper = true
+    @ObservedObject private var presence = MusePresence.shared
+    @ObservedObject private var commandCenter = PlayerCommandCenter.shared
+    @State private var playbackToken: UUID?
+    @State private var whisperText = ""
+    @State private var lastWhisperAt = Date.distantPast
+    @State private var whisperedEmotions: Set<String> = []
+    @State private var vlcPlaying = true
+    @State private var showAudioTrackSheet = false
     @State private var companionSway = false
     @State private var durationSeconds: Double = 0
     @State private var isPlaying = true
@@ -74,12 +85,33 @@ struct PlayerView: View {
                 AIChatView()
                     .environmentObject(store)
             }
+            .sheet(isPresented: $showAudioTrackSheet) {
+                audioTrackSheet
+            }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
-                isPlaying = (player?.rate ?? 0) > 0
+                isPlaying = useVLC ? vlcPlaying : (player?.rate ?? 0) > 0
+                syncPresence()
             }
-            .onAppear(perform: start)
-            .onDisappear(perform: stop)
+            .onChange(of: commandCenter.last) { _, envelope in
+                if let envelope { execute(envelope.command) }
+            }
+            .onChange(of: companionEmotion) { _, emotion in
+                maybeWhisper(emotion)
+                syncPresence()
+            }
+            .onAppear {
+                playbackToken = presence.beginPlayback()
+                start()
+                syncPresence()
+                maybeWhisper(companionEmotion, force: true)
+            }
+            .onDisappear {
+                stop()
+                if let playbackToken {
+                    presence.playbackEnded(token: playbackToken)
+                }
+            }
     }
 
     @ViewBuilder
@@ -99,6 +131,7 @@ struct PlayerView: View {
             VLCPlayerView(
                 urlString: urlString, headers: headers,
                 rate: rate,
+                command: commandCenter.last,
                 preferredAudioLanguage:
                     AVPlaybackPreferences.preferredAudioLanguage,
                 onEnded: onEnded)
@@ -150,90 +183,198 @@ struct PlayerView: View {
         #endif
     }
 
-    /// Companion emotion follows playback progress. Only Muse himself
-    /// is on screen: no status card, no text bubble (2026-12-21).
-    private var companionEmotion: String {
-        if !isPlaying { return "waiting" }
-        guard durationSeconds > 0 else { return "excited" }
-        let progress = nowSeconds / durationSeconds
-        switch progress {
-        case ..<0.10: return "excited"
-        case ..<0.45: return "happy"
-        case ..<0.70: return "tense"
-        case ..<0.90: return "moved"
-        default: return "reluctant"
-        }
-    }
-
-    private var companionMood: String {
-        switch companionEmotion {
-        case "excited", "happy": return "avatar-playing"
-        case "tense": return "avatar-working"
-        case "reluctant": return "avatar-making"
-        default: return "avatar"
-        }
+    /// 陪看情绪与助手页共享同一套（AssistantBrain）：随剧情阶段
+    /// 兴奋/开心/紧张/感动/不舍，暂停时等你，深夜关心模式。
+    /// 画面上只留 Muse 本人：没有状态栏、没有大卡片。
+    private var companionEmotion: MuseEmotion {
+        let progress = durationSeconds > 0
+            ? nowSeconds / durationSeconds : 0
+        return MuseEmotion.companion(
+            progress: progress, isPlaying: isPlaying,
+            hour: Calendar.current.component(.hour, from: Date()))
     }
 
     private var companionGlow: Color {
         switch companionEmotion {
-        case "excited": return Theme.amber
-        case "happy": return .pink
-        case "tense": return .purple
-        case "moved": return .cyan
-        case "reluctant": return .orange
-        default: return Theme.amber.opacity(0.6)
+        case .excited, .proud: return Theme.amber
+        case .happy: return .pink
+        case .tense: return .purple
+        case .moved: return .cyan
+        case .reluctant: return .orange
+        case .sleepy: return .indigo
+        case .calm, .waiting: return Theme.amber.opacity(0.6)
         }
     }
 
     private var companionTilt: Double {
         switch companionEmotion {
-        case "excited": return 7
-        case "happy": return 5
-        case "tense": return 2.5
-        case "moved": return 3
-        case "reluctant": return 4
-        default: return 2
+        case .excited: return 7
+        case .happy, .proud: return 5
+        case .tense: return 2.5
+        case .moved: return 3
+        case .reluctant: return 4
+        case .calm, .waiting, .sleepy: return 2
         }
     }
 
+    /// 把当前陪看状态同步给助手页/底栏（同一个 Muse）。
+    private func syncPresence() {
+        presence.companionUpdate(
+            title: title, emotion: companionEmotion,
+            isPlaying: isPlaying, visible: companion,
+            kernel: useVLC ? "VLC" : "系统")
+    }
+
+    /// 悄悄话：克制——只在开场/紧张/不舍/暂停/深夜这些节点，
+    /// 每种情绪一场播放最多一次、间隔至少 45 秒，飘 4 秒就走。
+    private func maybeWhisper(_ emotion: MuseEmotion, force: Bool = false) {
+        guard companion, companionWhisper else { return }
+        let milestones: Set<MuseEmotion> = [.excited, .tense,
+                                            .reluctant, .waiting, .sleepy]
+        guard milestones.contains(emotion) else { return }
+        guard force || !whisperedEmotions.contains(emotion.rawValue)
+        else { return }
+        guard force || Date().timeIntervalSince(lastWhisperAt) > 45
+        else { return }
+        whisperedEmotions.insert(emotion.rawValue)
+        lastWhisperAt = Date()
+        let lines = emotion.whisperLines(title: title)
+        whisperText = AssistantPhrases.pick(
+            lines, seed: AssistantPhrases.daySeed + whisperedEmotions.count)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation { whisperText = "" }
+        }
+    }
+
+    /// 执行助手发来的播放指令（能真做的真做）。
+    private func execute(_ command: PlayerCommand) {
+        switch command {
+        case .pause:
+            player?.pause()
+            vlcPlaying = false
+            isPlaying = false
+        case .resume:
+            player?.play()
+            player?.rate = Float(rate)
+            vlcPlaying = true
+            isPlaying = true
+        case .seek(let seconds):
+            if !useVLC { seek(by: seconds) }
+            // VLC 内核由 VLCPlayerView 收到同一指令执行快进/快退。
+        case .rate(let value):
+            rate = value
+            if isPlaying { player?.rate = Float(value) }
+        case .mute(let muted):
+            player?.isMuted = muted
+        case .nextEpisode:
+            onEnded?()
+        case .previousEpisode:
+            onPrevious?()
+        case .openSubtitles:
+            showSubtitleSearch = true
+        case .openAudioTracks:
+            showAudioTrackSheet = true
+        }
+        syncPresence()
+    }
+
+    /// 助手「换音轨」打开的音轨选择（系统内核真切换）。
+    private var audioTrackSheet: some View {
+        NavigationStack {
+            List {
+                if useVLC {
+                    Text("VLC 内核按「设置 → 声音与视频」里的音频首选语言自动选轨，播放中不能手动切换。")
+                        .font(.body).lineSpacing(3)
+                } else if audioOptions.count < 2 {
+                    Text(audioOptions.isEmpty
+                         ? "这个视频没有可切换的音轨。"
+                         : "只有一条音轨：\(selectedAudioName)")
+                        .font(.body)
+                } else {
+                    ForEach(audioOptions, id: \.displayName) { option in
+                        Button {
+                            selectAudio(option)
+                            showAudioTrackSheet = false
+                        } label: {
+                            HStack {
+                                Text(option.displayName).font(.body)
+                                Spacer()
+                                if option.displayName == selectedAudioName {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Theme.amber)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("音轨")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showAudioTrackSheet = false }
+                }
+            }
+        }
+    }
+
+    /// 陪看画面只留 Muse 本人；悄悄话偶尔在他头顶飘一句就走。
+    /// 退出后留一个小小的他，点一下叫回来。
     @ViewBuilder
     private var companionOverlay: some View {
         if companion {
-            ZStack(alignment: .topTrailing) {
-                Button {
-                    showCompanionChat = true
-                } label: {
-                    AvatarVideoView(fixedMood: companionMood)
-                        .frame(width: 52, height: 52)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(
-                            companionGlow.opacity(0.85), lineWidth: 2))
-                        .shadow(color: companionGlow.opacity(0.75),
-                                radius: 14)
-                        .rotationEffect(.degrees(companionSway
-                                                 ? companionTilt
-                                                 : -companionTilt))
-                        .offset(y: companionSway ? -3 : 3)
-                        .scaleEffect(companionEmotion == "tense"
-                                     ? 1.08 : 1.0)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Muse 陪看，点开聊天")
-
-                Button {
-                    withAnimation { companion = false }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption2.bold())
+            VStack(alignment: .trailing, spacing: 6) {
+                if !whisperText.isEmpty {
+                    Text(whisperText)
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(.black.opacity(0.65), in: Circle())
-                        .overlay(Circle().strokeBorder(
-                            Color.white.opacity(0.5)))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .overlay(Capsule().strokeBorder(
+                            companionGlow.opacity(0.6)))
+                        .transition(.opacity.combined(
+                            with: .move(edge: .bottom)))
                 }
-                .buttonStyle(.plain)
-                .offset(x: 6, y: -6)
-                .accessibilityLabel("退出陪看")
+                ZStack(alignment: .topTrailing) {
+                    Button {
+                        showCompanionChat = true
+                    } label: {
+                        AvatarVideoView(
+                            fixedMood: companionEmotion.mood.rawValue)
+                            .frame(width: 52, height: 52)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(
+                                companionGlow.opacity(0.85), lineWidth: 2))
+                            .shadow(color: companionGlow.opacity(0.75),
+                                    radius: 14)
+                            .rotationEffect(.degrees(companionSway
+                                                     ? companionTilt
+                                                     : -companionTilt))
+                            .offset(y: companionSway ? -3 : 3)
+                            .scaleEffect(companionEmotion == .tense
+                                         ? 1.08 : 1.0)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        "Muse 陪看中，\(companionEmotion.label)，点开聊天")
+
+                    Button {
+                        withAnimation { companion = false }
+                        whisperText = ""
+                        syncPresence()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(.black.opacity(0.65), in: Circle())
+                            .overlay(Circle().strokeBorder(
+                                Color.white.opacity(0.5)))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 6, y: -6)
+                    .accessibilityLabel("退出陪看")
+                }
             }
             .padding(14)
             .transition(.scale.combined(with: .opacity))
@@ -243,6 +384,23 @@ struct PlayerView: View {
                     companionSway = true
                 }
             }
+        } else {
+            // 叫回：角落小小的 Muse，半透明不挡画面。
+            Button {
+                withAnimation { companion = true }
+                syncPresence()
+                maybeWhisper(.excited, force: true)
+            } label: {
+                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                    .frame(width: 34, height: 34)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber.opacity(0.5)))
+                    .opacity(0.55)
+            }
+            .buttonStyle(.plain)
+            .padding(14)
+            .accessibilityLabel("叫 Muse 回来陪看")
         }
     }
 
@@ -303,6 +461,8 @@ struct PlayerView: View {
         ToolbarItem(placement: .primaryAction) {
             Button {
                 withAnimation { companion.toggle() }
+                if !companion { whisperText = "" }
+                syncPresence()
             } label: {
                 Label(companion ? "退出陪看" : "陪看",
                       systemImage: companion
