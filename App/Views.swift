@@ -1410,63 +1410,87 @@ struct SearchView: View {
 }
 
 // MARK: - Live TV
+//
+// 频道带编号（同名多线路合并成一个编号），列表/播放页都能
+// 数字换台；播放页卡顿/失败自动换同频道其他线路，手动换线保留。
 
 struct LiveView: View {
     @EnvironmentObject private var store: Store
     @State private var keyword = ""
+    @State private var showPad = false
+    @State private var tunedEntry: LiveChannelEntry?
 
-    private var grouped: [(group: String, channels: [LiveChannel])] {
+    /// 带编号的频道表（编号与数字换台、播放页一致）。
+    private var entries: [LiveChannelEntry] {
+        LiveLineup.entries(from: store.allChannels)
+    }
+
+    private var grouped: [(group: String, entries: [LiveChannelEntry])] {
         let filtered = keyword.isEmpty
-            ? store.allChannels
-            : store.allChannels.filter {
+            ? entries
+            : entries.filter {
                 $0.name.localizedCaseInsensitiveContains(keyword)
+                    || String($0.number) == keyword
             }
         return Dictionary(grouping: filtered, by: \.group)
-            .map { (group: $0.key, channels: $0.value) }
+            .map { (group: $0.key, entries: $0.value) }
             .sorted { $0.group < $1.group }
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if store.allChannels.isEmpty {
+                if entries.isEmpty {
                     EmptyHint(
                         title: "还没有直播频道",
                         message: "在「设置」导入 M3U / TXT 直播列表，或从已导入的订阅里拉取直播。"
                     )
                 } else {
                     List {
-
                         ForEach(grouped, id: \.group) { section in
                             Section(section.group) {
-                                ForEach(section.channels) { channel in
+                                ForEach(section.entries) { entry in
                                     HStack {
                                         NavigationLink {
-                                            PlayerView(
-                                                title: channel.name,
-                                                urlString: channel.urlString,
-                                                isLive: true
+                                            LivePlayerView(
+                                                entries: entries,
+                                                startIndex: entry.number - 1
                                             )
                                         } label: {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Label(channel.name, systemImage: "tv")
-                                                if let tvgId = channel.tvgId,
-                                                   let now = EPGParser.nowPlaying(
-                                                       store.epgPrograms, channel: tvgId) {
-                                                    Text("正在播：\(now.title)")
-                                                        .font(.caption)
-                                                        .foregroundStyle(Theme.amber)
-                                                        .lineLimit(1)
+                                            HStack(spacing: 10) {
+                                                Text("\(entry.number)")
+                                                    .font(.headline.monospacedDigit())
+                                                    .foregroundStyle(Theme.amber)
+                                                    .frame(minWidth: 34,
+                                                           alignment: .trailing)
+                                                VStack(alignment: .leading,
+                                                       spacing: 2) {
+                                                    Label(entry.name,
+                                                          systemImage: "tv")
+                                                    if entry.lineCount > 1 {
+                                                        Text("\(entry.lineCount) 条线路 · 卡顿自动换")
+                                                            .font(.caption)
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                    if let tvgId = entry.tvgId,
+                                                       let now = EPGParser.nowPlaying(
+                                                           store.epgPrograms, channel: tvgId) {
+                                                        Text("正在播：\(now.title)")
+                                                            .font(.caption)
+                                                            .foregroundStyle(Theme.amber)
+                                                            .lineLimit(1)
+                                                    }
                                                 }
                                             }
                                         }
                                         Spacer()
                                         Button {
-                                            store.toggleFavoriteChannel(channel)
+                                            store.toggleFavoriteChannel(
+                                                entry.asChannel)
                                         } label: {
-                                            Image(systemName: store.isFavoriteChannel(channel)
+                                            Image(systemName: store.isFavoriteChannel(entry.asChannel)
                                                 ? "heart.fill" : "heart")
-                                                .foregroundStyle(store.isFavoriteChannel(channel)
+                                                .foregroundStyle(store.isFavoriteChannel(entry.asChannel)
                                                     ? Theme.amber : .secondary)
                                         }
                                         .buttonStyle(.droplet)
@@ -1479,7 +1503,29 @@ struct LiveView: View {
             }
             .cinemaBackground()
             .navigationTitle("直播")
-            .searchable(text: $keyword, prompt: "频道名")
+            .searchable(text: $keyword, prompt: "频道名或编号")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showPad = true
+                    } label: {
+                        Label("数字换台", systemImage: "number.square")
+                    }
+                    .disabled(entries.isEmpty)
+                }
+            }
+            .sheet(isPresented: $showPad) {
+                LiveNumberPadView(entries: entries) { number in
+                    guard let entry = LiveLineup.entry(
+                        number: number, in: entries) else { return false }
+                    tunedEntry = entry
+                    return true
+                }
+            }
+            .navigationDestination(item: $tunedEntry) { entry in
+                LivePlayerView(entries: entries,
+                               startIndex: entry.number - 1)
+            }
         }
     }
 }
@@ -1515,11 +1561,22 @@ struct FavoritesView: View {
                                     Text("收藏的频道").font(.headline)
                                     ForEach(store.favoriteChannels) { channel in
                                         NavigationLink {
-                                            PlayerView(
-                                                title: channel.name,
-                                                urlString: channel.urlString,
-                                                isLive: true
-                                            )
+                                            // 收藏频道也走数字换台/自动换源：
+                                            // 在频道表里就从它的编号开始播，
+                                            // 不在（列表已删）就单频道播放。
+                                            let lineup = LiveLineup.entries(
+                                                from: store.allChannels)
+                                            if let index = LiveLineup.index(
+                                                of: channel, in: lineup) {
+                                                LivePlayerView(
+                                                    entries: lineup,
+                                                    startIndex: index)
+                                            } else {
+                                                LivePlayerView(
+                                                    entries: LiveLineup.entries(
+                                                        from: [channel]),
+                                                    startIndex: 0)
+                                            }
                                         } label: {
                                             Label(
                                                 "\(channel.name) · \(channel.group)",
