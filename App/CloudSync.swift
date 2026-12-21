@@ -185,7 +185,7 @@ final class CloudSyncManager: ObservableObject {
                                   forKey: Self.lastReceivedKey)
         pullPreferences()
         let changed = (note.userInfo?[
-            NSUbiquitousKeyValueStore.changedKeysKey] as? [String]) ?? []
+            NSUbiquitousKeyValueStoreChangedKeysKey] as? [String]) ?? []
         let storeChanged = changed.filter { Self.storeKeys.contains($0) }
         if !storeChanged.isEmpty {
             NotificationCenter.default.post(
