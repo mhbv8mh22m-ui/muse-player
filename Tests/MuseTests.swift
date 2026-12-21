@@ -195,3 +195,116 @@ extension MuseTests {
         XCTAssertFalse(CacheManager.formattedSize(0).isEmpty)
     }
 }
+
+extension MuseTests {
+    func testMediaServerParsers() {
+        let emby = MediaServerRecord(
+            name: "家", kind: .jellyfin, baseURL: "192.168.1.10:8096/",
+            token: "tok", userId: "u1")
+        XCTAssertEqual(MediaServerClient.normalizedBase(emby.baseURL),
+                       "http://192.168.1.10:8096")
+        let auth = Data(#"{"AccessToken":"abc","User":{"Id":"u9"}}"#.utf8)
+        XCTAssertEqual(MediaServerClient.parseEmbyAuth(auth).token, "abc")
+        XCTAssertEqual(MediaServerClient.parseEmbyAuth(auth).userId, "u9")
+        let items = Data("""
+        {"Items":[
+          {"Id":"1","Name":"电影库","Type":"CollectionFolder","IsFolder":true},
+          {"Id":"2","Name":"某片","Type":"Movie","ProductionYear":2024},
+          {"Id":"3","Name":"第一集","Type":"Episode","IndexNumber":1}
+        ]}
+        """.utf8)
+        let parsed = MediaServerClient.parseEmbyItems(items, server: emby)
+        XCTAssertEqual(parsed.count, 3)
+        XCTAssertTrue(parsed[0].isFolder)
+        XCTAssertFalse(parsed[1].isFolder)
+        XCTAssertEqual(parsed[2].subtitle, "第 1 集")
+        XCTAssertTrue(MediaServerClient.playURL(emby, item: parsed[1])
+            .contains("/Videos/2/stream?static=true&api_key=tok"))
+
+        let plex = MediaServerRecord(
+            name: "P", kind: .plex, baseURL: "http://192.168.1.10:32400",
+            token: "ptok")
+        let xml = Data("""
+        <MediaContainer>
+          <Directory key="1" title="电影" type="movie"/>
+          <Video ratingKey="99" title="某片" type="movie" year="2023" thumb="/library/metadata/99/thumb">
+            <Media><Part key="/library/parts/5/file.mp4"/></Media>
+          </Video>
+        </MediaContainer>
+        """.utf8)
+        let plexItems = MediaServerClient.parsePlexXML(xml, server: plex)
+        XCTAssertEqual(plexItems.count, 2)
+        XCTAssertTrue(plexItems[0].isFolder)
+        XCTAssertEqual(plexItems[0].id, "1")
+        XCTAssertFalse(plexItems[1].isFolder)
+        XCTAssertTrue(plexItems[1].playURL?.contains("/library/parts/5/file.mp4") == true)
+        XCTAssertTrue(plexItems[1].playURL?.contains("X-Plex-Token=ptok") == true)
+    }
+
+    func testParentalLockPINHash() {
+        XCTAssertEqual(ParentalLock.hash(pin: "1234"),
+                       ParentalLock.hash(pin: "1234"))
+        XCTAssertNotEqual(ParentalLock.hash(pin: "1234"),
+                          ParentalLock.hash(pin: "4321"))
+        XCTAssertEqual(ParentalLock.hash(pin: "1234").count, 64)
+        XCTAssertFalse(ParentalLock.hash(pin: "1234").contains("1234"))
+    }
+
+    func testWatchStats() {
+        var itemA = VodItem(siteKey: "s", siteName: "源A", vodId: "1", title: "甲")
+        itemA.typeName = "动作"
+        var itemB = VodItem(siteKey: "s", siteName: "源A", vodId: "2", title: "乙")
+        itemB.typeName = "动作"
+        let now = Date()
+        let history = [
+            HistoryEntry(item: itemA, episodeTitle: "第1集",
+                         episodeURL: "u1", positionSeconds: 600,
+                         updatedAt: now),
+            HistoryEntry(item: itemA, episodeTitle: "第2集",
+                         episodeURL: "u2", positionSeconds: 300,
+                         updatedAt: now),
+            HistoryEntry(item: itemB, episodeTitle: "正片",
+                         episodeURL: "u3", positionSeconds: 3600,
+                         updatedAt: now.addingTimeInterval(-30 * 86_400))
+        ]
+        let stats = WatchStats.compute(history: history, now: now)
+        XCTAssertEqual(stats.distinctTitles, 2)
+        XCTAssertEqual(stats.episodes, 3)
+        XCTAssertEqual(stats.estimatedSeconds, 4500)
+        XCTAssertEqual(stats.thisWeekTitles, 1)
+        XCTAssertEqual(stats.topTypes.first?.name, "动作")
+        XCTAssertEqual(stats.topTypes.first?.count, 3)
+        XCTAssertEqual(WatchStats.durationText(90), "1 分钟")
+    }
+
+    func testEpisodeUpdatesAndRemoteParse() {
+        // 首次记录只做基线；集数变多才算更新。
+        XCTAssertTrue(EpisodeReminderService.updates(
+            old: [:], new: ["a": 10]).isEmpty)
+        XCTAssertEqual(EpisodeReminderService.updates(
+            old: ["a": 10, "b": 5], new: ["a": 12, "b": 5]),
+            ["a": 12])
+
+        XCTAssertEqual(RemoteCommand.parse(path: "/cmd?action=play"), .play)
+        XCTAssertEqual(RemoteCommand.parse(path: "/cmd?action=seek&value=-10"),
+                       .seek(-10))
+        XCTAssertEqual(RemoteCommand.parse(path: "/cmd?action=volume&value=2"),
+                       .volume(1))
+        XCTAssertNil(RemoteCommand.parse(path: "/cmd?action=seek"))
+        XCTAssertNil(RemoteCommand.parse(path: "/other?action=play"))
+        XCTAssertEqual(RemoteCommand.seek(10).path,
+                       "/cmd?action=seek&value=10.0")
+    }
+
+    func testOpenSubtitlesParse() {
+        let json = Data("""
+        {"data":[{"attributes":{"release":"Movie.2024.WEB","language":"zh-cn",
+          "download_count":42,"files":[{"file_id":777}]}},
+                 {"attributes":{"release":"无文件","files":[]}}]}
+        """.utf8)
+        let results = OpenSubtitlesClient.parseSearchResults(json)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results[0].fileId, 777)
+        XCTAssertEqual(results[0].language, "zh-cn")
+    }
+}
