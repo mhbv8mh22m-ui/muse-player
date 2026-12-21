@@ -134,8 +134,6 @@ struct KidsModeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("开启后：底部栏隐藏点播源、搜索、直播、网盘、媒体库入口；设置页需要 PIN 才能进；本地文件不能删除。孩子只能看收藏、本地文件和继续观看。")
-                    .font(.subheadline).foregroundStyle(.secondary)
                 if !lock.kidsMode {
                     Button {
                         settingPIN = true
@@ -147,15 +145,14 @@ struct KidsModeView: View {
                     }
                     .buttonStyle(.droplet)
                     .glassCard()
-                    Text("请记住 PIN：忘了只能删除 App 重装，收藏和历史也会一起没。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("忘了 PIN 只能重装")
                 } else if lock.isLocked {
                     PINEntryView(title: "儿童模式已开启",
                                  subtitle: "输入 PIN 解锁本次使用") { pin in
                         lock.unlock(pin: pin)
                     }
                 } else {
-                    Label("儿童模式已开启（本次已解锁，重启 App 会重新上锁）",
+                    Label("儿童模式已开启",
                           systemImage: "checkmark.shield")
                         .foregroundStyle(Theme.amber)
                     Button(role: .destructive) {

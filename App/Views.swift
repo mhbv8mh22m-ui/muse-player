@@ -1532,8 +1532,6 @@ struct SettingsView: View {
                     return "\(head)\(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
                 }
             }
-            Text("单仓、多仓都能添加：多仓会自动展开成多个仓库，逐个出现在下面的已导入列表里，可单独删除。")
-                .font(.footnote)
                 .foregroundStyle(.secondary)
             if !store.subscriptions.isEmpty {
                 amberButton("从订阅拉取直播列表", disabled: busy) {
@@ -1553,7 +1551,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading) {
                             Text(subscription.name)
                                 .lineLimit(1).truncationMode(.tail)
-                            Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
+                            Text("\(subscription.sites.count) 个来源")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -1614,8 +1612,6 @@ struct SettingsView: View {
                 store.addSamplePlugin()
                 message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"
             }
-            Text("JS 插件源（type: 3 的 .js 蜘蛛与 drpy 规则源）会在本机运行。JAR 与 Python 插件暂不支持，来源列表里会标注。")
-                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
     }
@@ -1685,8 +1681,6 @@ struct SettingsView: View {
             }
             .buttonStyle(.droplet)
             if store.drives.isEmpty {
-                Text("还没有网盘。扫码登录或添加 AList / WebDAV 后，可在底部栏「网盘」里浏览播放；百度、123 等可通过 AList 挂载。")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(store.drives) { drive in
                 HStack {
@@ -1720,15 +1714,11 @@ struct SettingsView: View {
             }
             Divider().opacity(0.3)
             linkRow("本地文件", "folder") { LocalFilesView() }
-            Text("媒体库用你自己的服务器账号登录，凭据只存在本机；本地文件是这台设备上的视频。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
     private var discoverCard: some View {
         card("发现") {
-            Text("豆瓣热门免配置直接看；TMDB 趋势需要填你自己的 TMDB API 密钥。")
-                .font(.footnote).foregroundStyle(.secondary)
             SecureField("TMDB API 密钥", text: $tmdbKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
@@ -1792,16 +1782,12 @@ struct SettingsView: View {
                 Slider(value: $glassIntensity, in: 0...1)
                     .tint(Theme.amber)
                 #endif
-                Text("左：更透更薄 · 右：更厚更实，拖动实时预览卡片质感")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
 
     private var bottomBarCard: some View {
         card("底部栏") {
-            Text("勾选要显示在底部栏的页面，顺序按列表排列。")
-                .font(.footnote).foregroundStyle(.secondary)
             ForEach(AppTab.allCases) { tab in
                 Toggle(isOn: Binding(
                     get: { visibleTabs.split(separator: ",").contains(Substring(tab.rawValue)) },
@@ -1825,14 +1811,10 @@ struct SettingsView: View {
     private var interactionCard: some View {
         card("字体与手势") {
             Label("大字体", systemImage: "textformat.size")
-            Text("界面字体已默认放大（Dynamic Type 下限 xLarge）；在系统设置里把字体调得更大，这里会自动跟随，不会变小。")
-                .font(.footnote).foregroundStyle(.secondary)
             Divider().opacity(0.3)
             Label("左滑边缘返回上一页，不用点返回键", systemImage: "hand.draw")
             Label("播放页双击左右快退 / 快进", systemImage: "backward.forward")
             Label("按钮带水滴按压效果", systemImage: "drop")
-            Text("电视上用遥控器方向键移动焦点、确认键选择。发现页的海报布局与排序在发现页顶部直接调整。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1851,8 +1833,6 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
             }
-            Text("自动：普通格式用系统内核（省电、画中画），MKV 等冷门格式自动切 VLC。")
-                .font(.footnote).foregroundStyle(.secondary)
             Divider().opacity(0.3)
             HStack {
                 Text("默认播放速度")
@@ -1864,8 +1844,6 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu).tint(Theme.amber)
             }
-            Text("播放中也能随时改倍速（0.5x–4x），这里是每次打开时的默认速度。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1898,8 +1876,6 @@ struct SettingsView: View {
                 Slider(value: $skipOutro, in: 0...180, step: 5)
                     .tint(Theme.amber)
                 #endif
-                Text("片头：每集开头自动跳到设定位置。片尾：播到距结尾设定秒数时自动连播下一集。0 为关闭。")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -1946,8 +1922,6 @@ struct SettingsView: View {
                 "视频补帧",
                 "系统播放器没有真正的插帧接口；开启后请求屏幕以高刷新率呈现（支持的设备，如 ProMotion），动作更跟手，但不会生成中间帧。下次播放时生效。",
                 isOn: $frameInterpolation)
-            Text("以上在下次播放时生效，主要作用于系统内核；VLC 内核由它自己的管线处理 HDR。效果取决于片源、屏幕与系统版本。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1966,8 +1940,6 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
             }
-            Text(detail)
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1976,8 +1948,6 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: isOn) { Text(title) }
                 .tint(Theme.amber)
-            Text(detail)
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1987,11 +1957,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(.white.opacity(0.06),
                             in: RoundedRectangle(cornerRadius: 12))
-            Text("填你自己的 OpenSubtitles Key 后，可在播放页在线搜索并加载字幕；Key 只存在本机。也可以在播放页粘贴 .srt / .vtt 字幕地址手动加载。")
-                .font(.footnote).foregroundStyle(.secondary)
             Divider().opacity(0.3)
-            Text("多音轨片源在播放页切换音轨（系统内核支持；VLC 内核按上面的音频首选语言自动选轨）。弹幕可在播放页粘贴弹幕地址加载。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -2000,13 +1966,9 @@ struct SettingsView: View {
             Toggle(isOn: $companionMode) {
                 Label("\(assistantName) 陪看", systemImage: "eyes")
             }.tint(Theme.amber)
-            Text("开着时播放页只留\(assistantName)本人陪你看，随剧情变情绪；点他聊天，点 × 退出，角落小小的他点一下叫回来。")
-                .font(.footnote).foregroundStyle(.secondary)
             Toggle(isOn: $companionWhisper) {
                 Label("陪看悄悄话", systemImage: "text.bubble")
             }.tint(Theme.amber)
-            Text("开场、紧张、快看完、暂停、深夜时，他偶尔飘一句就走，不刷屏。关掉就只陪着、不说话。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -2025,17 +1987,11 @@ struct SettingsView: View {
                 Text(cloudSync.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            Text("同步内容：收藏、播放历史、收藏频道、外观与播放偏好、陪看设置、助手记忆、搜索历史——经你自己的 iCloud 在 iPhone / iPad / Mac / Apple TV 间同步。")
-                .font(.footnote).foregroundStyle(.secondary)
-            Text("不同步：订阅源、直播列表、网盘与媒体库账号、API 密钥、家长锁 PIN、下载与缓存。这些敏感或体积大的数据只存在本机。")
-                .font(.footnote).foregroundStyle(.secondary)
             if let last = cloudSync.lastSyncRequestAt {
-                Text("上次请求同步：\(syncTimeText(last))")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text("上次同步 \(syncTimeText(last))")
             }
             if let received = cloudSync.lastReceivedAt {
-                Text("上次收到其他设备更新：\(syncTimeText(received))")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text("上次收到更新 \(syncTimeText(received))")
             }
             Button {
                 let accepted = cloudSync.synchronizeNow()
@@ -2050,8 +2006,6 @@ struct SettingsView: View {
             }
             .buttonStyle(.droplet)
             .disabled(!cloudSync.enabled)
-            Text("真机同步前提：开发者账号为 App ID 开启 iCloud 能力（Key-value storage），工程已带对应 entitlement；未开启时这里会显示「未检测到 iCloud」，数据只存本机。关掉开关不会删除已同步到 iCloud 的数据。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -2068,8 +2022,6 @@ struct SettingsView: View {
                 PlaybackHistoryView()
             }
             if let latest = store.history.first {
-                Text("最近在看：\(latest.item.title) · \(latest.episodeTitle)")
-                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -2083,10 +2035,6 @@ struct SettingsView: View {
                 Label("仅 Wi-Fi 下缓存", systemImage: "wifi")
             }
             .tint(Theme.amber)
-            Text(wifiOnlyCache
-                 ? "下载和缓存只在 Wi-Fi（或有线网络）下进行，不走蜂窝流量。当前网络：\(network.statusText)。"
-                 : "下载和缓存可使用蜂窝流量。当前网络：\(network.statusText)。")
-                .font(.footnote)
                 .foregroundStyle(.secondary)
             HStack {
                 Label("缓存大小", systemImage: "internaldrive")
@@ -2108,8 +2056,6 @@ struct SettingsView: View {
             }
             .buttonStyle(.droplet)
             .disabled(clearingCache)
-            Text("清除图片、临时文件等缓存，不影响下载、收藏、播放历史和设置。")
-                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .task { await refreshCacheSize() }
@@ -2141,8 +2087,6 @@ struct SettingsView: View {
                     parentalLock.kidsMode ? "已开启" : "关") {
                 KidsModeView()
             }
-            Text("开启后底部栏隐藏点播源、搜索、直播、网盘、媒体库入口，设置页需要 PIN 才能进，本地文件不能删除。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -2168,33 +2112,18 @@ struct SettingsView: View {
                     .buttonStyle(.droplet)
                 }
                 HStack(spacing: 12) {
-                    Text("当前：\(assistantName)。改名后全应用称呼、陪看与唤醒词跟随；品牌仍是 Muse One。")
-                        .font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     Button("恢复默认") {
                         assistantName = AssistantIdentity.defaultName
                         nameDraft = assistantName
                     }
-                    .font(.footnote.weight(.semibold))
+                    .fontWeight(.semibold)
                     .foregroundStyle(Theme.amber)
                     .buttonStyle(.droplet)
                 }
             }
             .onAppear { nameDraft = assistantName }
             Divider().opacity(0.3)
-            Text("别家播放器没有他：底栏中间、助手页、陪看画面里是同一个\(assistantName)，陪你看片、记得你的口味和进度。记忆存本机；开了 iCloud 同步（数据与缓存里），会经你自己的 iCloud 在设备间同步。")
-                .font(.footnote).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("不用填 Key 就能用")
-                    .font(.subheadline.bold()).foregroundStyle(Theme.amber)
-                ForEach(AssistantPhrases.localAbilities, id: \.self) { line in
-                    Label(line, systemImage: "checkmark.circle")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Divider().opacity(0.3)
-            Text(AssistantPhrases.keyAbilities)
-                .font(.footnote).foregroundStyle(.secondary)
             HStack {
                 Label(aiKey.isEmpty ? "大模型未配置" : "大模型已配置",
                       systemImage: aiKey.isEmpty
@@ -2203,7 +2132,7 @@ struct SettingsView: View {
                     .foregroundStyle(aiKey.isEmpty ? .secondary : Theme.amber)
                 Spacer()
                 if !aiKey.isEmpty {
-                    Text(aiModel).font(.footnote)
+                    Text(aiModel)
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -2218,9 +2147,8 @@ struct SettingsView: View {
                 Text("他记得的偏好")
                     .font(.subheadline.bold()).foregroundStyle(Theme.amber)
                 Text(aiMemory.isEmpty
-                     ? "还没有。在助手页说「记住我喜欢科幻」，他就记下；存本机，可经 iCloud 同步。"
+                     ? "还没有"
                      : aiMemory)
-                    .font(.footnote).foregroundStyle(.secondary)
                 if !aiMemory.isEmpty {
                     Button(role: .destructive) {
                         aiMemory = ""
@@ -2240,8 +2168,6 @@ struct SettingsView: View {
             Toggle(isOn: $aiVoiceReply) {
                 Label("语音回复", systemImage: "speaker.wave.2")
             }.tint(Theme.amber)
-            Text("\(assistantName) 回复时朗读出来；语音输入在助手页点麦克风，说「暂停」「下一集」也能控制播放（电视除外）。陪看与悄悄话开关在「声音与视频」里。")
-                .font(.footnote).foregroundStyle(.secondary)
             Divider().opacity(0.3)
             Toggle(isOn: $wake.enabled) {
                 Label("喊名字唤醒", systemImage: "waveform")
@@ -2249,9 +2175,6 @@ struct SettingsView: View {
             .tint(Theme.amber)
             .disabled(!WakeWordListener.available)
             Text(wake.statusText)
-                .font(.footnote).foregroundStyle(.secondary)
-            Text("默认关闭。开启后不用按麦克风：在 App 前台喊「\(assistantName)」，他会回应「我在，刘杰」并聆听指令。需要麦克风与语音识别权限；仅前台监听、后台自动停，优先本地识别，录音不保存。持续监听会多耗一点电，播放影片时影片声音可能干扰识别。英文名识别不如中文名稳，改个中文名字喊得更准。Apple TV 无语音识别框架，此功能不可用。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -2304,56 +2227,22 @@ struct SettingsView: View {
         card("积分") {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("0").font(.largeTitle.bold()).foregroundStyle(Theme.amber)
-                Text("积分余额").foregroundStyle(.secondary)
+                Text("积分余额")
                 Spacer()
-                Text("未开通")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Theme.amber.opacity(0.16), in: Capsule())
+                Text("未开通").fontWeight(.bold)
                     .foregroundStyle(Theme.amber)
             }
-            Text("积分系统还没开通，现在的余额就是 0，也没有任何获取或兑换入口。")
-                .font(.footnote).foregroundStyle(.secondary)
-            Divider().opacity(0.3)
-            Text("获取方式（规划中）").font(.subheadline.bold())
-            Label("每日签到、观影时长、邀请好友等，正式规则上线时公布",
-                  systemImage: "gift")
-                .font(.footnote).foregroundStyle(.secondary)
-            Label("积分可兑换什么，也等正式上线时一并说明",
-                  systemImage: "arrow.left.arrow.right")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
     private var proCard: some View {
         card("Muse One Pro") {
-            Text("Pro 还没开通付费，这里只是先把规划中的权益列出来看看，不会扣款，也没有「已购买」状态。")
-                .font(.footnote).foregroundStyle(.secondary)
-            ForEach([
-                ("画质增强进阶档", "更细的 HDR / 动态范围调节（规划中）"),
-                ("陪看与语音进阶", "更丰富的陪看情绪与语音对话（规划中）"),
-                ("专属主题与图标", "更多界面主题与应用图标（规划中）"),
-                ("多设备同步进阶", "更多设置的跨设备同步（规划中）"),
-            ], id: \.0) { title, detail in
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.seal")
-                        .foregroundStyle(Theme.amber).frame(width: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).fontWeight(.semibold)
-                        Text(detail).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.vertical, 2)
-            }
             Button {} label: {
                 Text("敬请期待").fontWeight(.semibold)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
             }
             .buttonStyle(.droplet)
             .disabled(true)
-            Text("正式上线前，现有功能全部可用、不受影响；权益内容以正式版为准。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -2374,10 +2263,6 @@ struct SettingsView: View {
                     urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
                 )
             }
-            Text("收藏、播放历史与偏好可通过 iCloud 在你的设备间同步（设置 → 数据与缓存）；订阅、账号、密钥与 PIN 只存在本机。")
-                .font(.footnote).foregroundStyle(.secondary)
-            Text("Muse One 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
-                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
     }
