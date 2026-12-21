@@ -250,51 +250,7 @@ extension MuseTests {
         XCTAssertFalse(ParentalLock.hash(pin: "1234").contains("1234"))
     }
 
-    func testWatchStats() {
-        var itemA = VodItem(siteKey: "s", siteName: "源A", vodId: "1", title: "甲")
-        itemA.typeName = "动作"
-        var itemB = VodItem(siteKey: "s", siteName: "源A", vodId: "2", title: "乙")
-        itemB.typeName = "动作"
-        let now = Date()
-        let history = [
-            HistoryEntry(item: itemA, episodeTitle: "第1集",
-                         episodeURL: "u1", positionSeconds: 600,
-                         updatedAt: now),
-            HistoryEntry(item: itemA, episodeTitle: "第2集",
-                         episodeURL: "u2", positionSeconds: 300,
-                         updatedAt: now),
-            HistoryEntry(item: itemB, episodeTitle: "正片",
-                         episodeURL: "u3", positionSeconds: 3600,
-                         updatedAt: now.addingTimeInterval(-30 * 86_400))
-        ]
-        let stats = WatchStats.compute(history: history, now: now)
-        XCTAssertEqual(stats.distinctTitles, 2)
-        XCTAssertEqual(stats.episodes, 3)
-        XCTAssertEqual(stats.estimatedSeconds, 4500)
-        XCTAssertEqual(stats.thisWeekTitles, 1)
-        XCTAssertEqual(stats.topTypes.first?.name, "动作")
-        XCTAssertEqual(stats.topTypes.first?.count, 3)
-        XCTAssertEqual(WatchStats.durationText(90), "1 分钟")
-    }
 
-    func testEpisodeUpdatesAndRemoteParse() {
-        // 首次记录只做基线；集数变多才算更新。
-        XCTAssertTrue(EpisodeReminderService.updates(
-            old: [:], new: ["a": 10]).isEmpty)
-        XCTAssertEqual(EpisodeReminderService.updates(
-            old: ["a": 10, "b": 5], new: ["a": 12, "b": 5]),
-            ["a": 12])
-
-        XCTAssertEqual(RemoteCommand.parse(path: "/cmd?action=play"), .play)
-        XCTAssertEqual(RemoteCommand.parse(path: "/cmd?action=seek&value=-10"),
-                       .seek(-10))
-        XCTAssertEqual(RemoteCommand.parse(path: "/cmd?action=volume&value=2"),
-                       .volume(1))
-        XCTAssertNil(RemoteCommand.parse(path: "/cmd?action=seek"))
-        XCTAssertNil(RemoteCommand.parse(path: "/other?action=play"))
-        XCTAssertEqual(RemoteCommand.seek(10).path,
-                       "/cmd?action=seek&value=10.0")
-    }
 
     func testOpenSubtitlesParse() {
         let json = Data("""

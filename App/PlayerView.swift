@@ -423,25 +423,6 @@ struct PlayerView: View {
         }
         avPlayer.play()
         avPlayer.rate = Float(rate)
-        // 手机遥控：接收端指令作用到这个播放器（见 RemoteControl.swift）。
-        RemoteReceiver.shared.handler = { [weak avPlayer] command in
-            guard let avPlayer else { return false }
-            switch command {
-            case .play:
-                avPlayer.play()
-            case .pause:
-                avPlayer.pause()
-            case .toggle:
-                if avPlayer.rate > 0 { avPlayer.pause() } else { avPlayer.play() }
-            case .seek(let seconds):
-                let target = max(0, avPlayer.currentTime().seconds + seconds)
-                avPlayer.seek(to: CMTime(seconds: target,
-                                         preferredTimescale: 600))
-            case .volume(let value):
-                avPlayer.volume = Float(value)
-            }
-            return true
-        }
         NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { _ in
@@ -519,7 +500,6 @@ struct PlayerView: View {
     }
 
     private func stop() {
-        RemoteReceiver.shared.handler = nil
         if let timeObserver {
             player?.removeTimeObserver(timeObserver)
         }

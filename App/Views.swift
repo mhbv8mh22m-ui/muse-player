@@ -1118,12 +1118,24 @@ struct SettingsView: View {
     @State private var cacheSizeText = "计算中…"
     @State private var clearingCache = false
     @State private var confirmingClearCache = false
+    @ObservedObject private var parentalLock = ParentalLock.shared
 
     var body: some View {
         NavigationStack {
+            if parentalLock.isLocked {
+                // 儿童模式：设置整页（含源管理/删除）被 PIN 挡住。
+                PINEntryView(title: "儿童模式已开启",
+                             subtitle: "输入 PIN 才能进入设置") { pin in
+                    parentalLock.unlock(pin: pin)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .cinemaBackground()
+                .navigationTitle("设置")
+            } else {
             ScrollView {
                 VStack(spacing: 18) {
                     header
+                    moreFeaturesCard
                     subscriptionCard
                     liveCard
                     driveCard
@@ -1150,6 +1162,26 @@ struct SettingsView: View {
             } message: {
                 Text(message ?? "")
             }
+            }
+        }
+    }
+
+    private var moreFeaturesCard: some View {
+        card("更多功能") {
+            NavigationLink {
+                MoreFeaturesView()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2")
+                    Text("媒体库 · 本地文件 · 儿童模式")
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold())
+                }
+                .foregroundStyle(Theme.amber)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.droplet)
         }
     }
 

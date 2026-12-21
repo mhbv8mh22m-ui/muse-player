@@ -79,13 +79,6 @@ struct MuseApp: App {
             }
           }
           .task {
-              // 追剧更新检查（6 小时节流）+ 遥控接收端按上次开关恢复。
-              if UserDefaults.standard.bool(forKey: "episodeRemindersOn") {
-                  _ = await EpisodeReminderService.check(store: store)
-              }
-              if UserDefaults.standard.bool(forKey: "remoteReceiverOn") {
-                  await MainActor.run { RemoteReceiver.shared.start() }
-              }
               try? await Task.sleep(for: .seconds(10))
               withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
           }
