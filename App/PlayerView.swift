@@ -11,6 +11,10 @@ struct PlayerView: View {
     var episode: Episode?
     /// Headers returned by a plugin's play() (Referer / User-Agent ...).
     var headers: [String: String] = [:]
+    /// 直播标记（选核/缓冲策略不同）；点播默认 false。
+    var isLive: Bool = false
+    /// 下一集直链（有则片尾预热；需解析的地址自动跳过）。
+    var nextEpisodeURLString: String?
     var onEnded: (() -> Void)?
     /// 上一集（助手「上一集」指令用）；无选集上下文时为 nil。
     var onPrevious: (() -> Void)?
@@ -53,15 +57,28 @@ struct PlayerView: View {
     @State private var audioGroup: AVMediaSelectionGroup?
     @State private var audioOptions: [AVMediaSelectionOption] = []
     @State private var selectedAudioName = ""
+    // 2.0 智能选核/卡顿自救/下一集预热状态
+    @State private var kernelOverride: String?
+    @State private var showKernelInfo = false
+    @State private var stallTimes: [Date] = []
+    @State private var stallBanner = ""
+    @State private var bitrateCapped = false
+    @State private var nextPreloaded = false
+    @State private var preloadedAsset: AVURLAsset?
 
-    private var useVLC: Bool {
-        if kernel == "vlc" { return true }
-        if kernel == "av" { return false }
-        return PlaybackKernel.needsVLC(urlString: urlString)
+    /// 2.0 智能选核：按格式/直播/协议自动选，并能说明为什么。
+    private var kernelDecision: PlaybackKernelDecision {
+        SmartKernel.decide(urlString: urlString,
+                           preference: kernelOverride ?? kernel,
+                           isLiveHint: isLive)
     }
+
+    private var useVLC: Bool { kernelDecision.choice == .vlc }
 
     var body: some View {
         content
+            .overlay(alignment: .topLeading) { kernelBadge }
+            .overlay(alignment: .top) { stallBannerView }
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -89,6 +106,16 @@ struct PlayerView: View {
             .sheet(isPresented: $showAudioTrackSheet) {
                 audioTrackSheet
             }
+            .alert("播放核", isPresented: $showKernelInfo) {
+                Button(useVLC ? "换系统核" : "换 VLC 核") {
+                    kernelOverride = useVLC ? "av" : "vlc"
+                }
+                Button("恢复自动") { kernelOverride = nil }
+                Button("知道了", role: .cancel) {}
+            } message: {
+                Text(kernelDecision.explanation
+                     + (nextPreloaded ? "\n下一集已预热，播完衔接更快。" : ""))
+            }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
                 isPlaying = useVLC ? vlcPlaying : (player?.rate ?? 0) > 0
@@ -96,6 +123,20 @@ struct PlayerView: View {
             }
             .onChange(of: commandCenter.last) { _, envelope in
                 if let envelope { execute(envelope.command) }
+            }
+            .onChange(of: useVLC) { _, vlc in
+                // 卡顿自救里手动换核：停旧核、起新核。
+                if vlc {
+                    player?.pause()
+                    player = nil
+                } else {
+                    start()
+                }
+                syncPresence()
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: .AVPlayerItemPlaybackStalled)) { _ in
+                handleStall()
             }
             .onChange(of: companionEmotion) { _, emotion in
                 maybeWhisper(emotion)
@@ -134,6 +175,7 @@ struct PlayerView: View {
                 rate: rate,
                 preferredAudioLanguage:
                     AVPlaybackPreferences.preferredAudioLanguage,
+                isLive: isLive,
                 onEnded: onEnded,
                 command: commandCenter.last)
         .overlay(alignment: .bottomTrailing) { companionOverlay }
@@ -216,6 +258,83 @@ struct PlayerView: View {
         case .reluctant: return 4
         case .calm, .waiting, .sleepy: return 2
         }
+    }
+
+    /// 左上角小徽章：当前核 + 格式，点开看为什么这么选、可换核。
+    /// 只留主字，不挡画面。
+    private var kernelBadge: some View {
+        Button { showKernelInfo = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: useVLC ? "film.stack" : "play.rectangle")
+                Text(kernelDecision.badgeText)
+                    .font(.caption.bold())
+                if nextPreloaded {
+                    Image(systemName: "bolt.fill").font(.caption2)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.black.opacity(0.55), in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
+        }
+        .buttonStyle(.plain)
+        .padding(12)
+        .accessibilityLabel("播放核：\(kernelDecision.explanation)，点开可换核")
+    }
+
+    @ViewBuilder
+    private var stallBannerView: some View {
+        if !stallBanner.isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "wifi.exclamationmark")
+                Text(stallBanner).font(.subheadline.weight(.medium))
+                Button("知道了") { stallBanner = "" }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.amber)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(.black.opacity(0.72),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Theme.amber.opacity(0.6)))
+            .padding(.top, 52).padding(.horizontal)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// 卡顿自救：2 次自动降码率保流畅，4 次提示换线/换核。
+    private func handleStall() {
+        stallTimes.append(Date())
+        stallTimes = stallTimes.filter {
+            Date().timeIntervalSince($0) <= 120
+        }
+        let advice = StallAdvisor.advice(stallTimes: stallTimes)
+        if advice == .lowerBitrate, !bitrateCapped {
+            bitrateCapped = true
+            player?.currentItem?.preferredPeakBitRate = 2_500_000
+        }
+        if let message = StallAdvisor.message(for: advice, isLive: isLive) {
+            withAnimation { stallBanner = message }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                withAnimation { stallBanner = "" }
+            }
+        }
+    }
+
+    /// 下一集预热：片尾提前加载直链资产元数据，衔接更快。
+    private func maybePreloadNext(position: Double, duration: Double) {
+        guard !nextPreloaded,
+              NextEpisodePreloader.shouldPreload(
+                position: position, duration: duration,
+                nextURLString: nextEpisodeURLString),
+              let next = nextEpisodeURLString,
+              let url = URL(string: next) else { return }
+        nextPreloaded = true
+        let asset = AVURLAsset(url: url)
+        preloadedAsset = asset
+        asset.loadValuesAsynchronously(
+            forKeys: ["playable", "duration"]) {}
     }
 
     /// 把当前陪看状态同步给助手页/底栏（同一个 Muse）。
@@ -497,6 +616,8 @@ struct PlayerView: View {
                 Button { showSubtitleSearch = true } label: {
                     Label("在线搜索字幕", systemImage: "magnifyingglass")
                 }
+                maybePreloadNext(position: time.seconds,
+                                 duration: durationSeconds)
                 if !cues.isEmpty {
                     Button(role: .destructive) {
                         cues = []
@@ -566,6 +687,11 @@ struct PlayerView: View {
                 "AVURLAssetHTTPHeaderFieldsKey": headers
             ])
         let item = AVPlayerItem(asset: asset)
+        // 2.0 缓冲优化：点播多预缓冲抗抖动，直播少缓冲保低延迟。
+        let bufferPolicy = PlaybackBufferPolicy.policy(isLive: isLive)
+        item.preferredForwardBufferDuration =
+            bufferPolicy.forwardBufferSeconds
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = isLive
         // HDR 动态映射/增强层：逐帧 HDR 元数据开关（下次播放生效）。
         item.appliesPerFrameHDRDisplayMetadata =
             AVPlaybackPreferences.appliesPerFrameHDRMetadata
@@ -588,6 +714,8 @@ struct PlayerView: View {
             await applyBetaColorConversion(item: item, asset: asset)
         }
         let avPlayer = AVPlayer(playerItem: item)
+        avPlayer.automaticallyWaitsToMinimizeStalling =
+            bufferPolicy.waitsToMinimizeStalling
         avPlayer.allowsExternalPlayback = true // AirPlay
         player = avPlayer
 
