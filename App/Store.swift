@@ -22,6 +22,38 @@ final class Store: ObservableObject {
         drives = load([DriveRecord].self, key: "drives") ?? []
         mediaServers = load([MediaServerRecord].self, key: "mediaServers") ?? []
         loading = false
+        // iCloud 外部变更（另一台设备改了收藏/历史）时热更新。
+        NotificationCenter.default.addObserver(
+            forName: CloudSyncManager.storeChangedNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let keys = (note.userInfo?["keys"] as? [String]) ?? []
+            Task { @MainActor in self?.reloadFromCloud(keys: keys) }
+        }
+    }
+
+    private func reloadFromCloud(keys: [String]) {
+        loading = true
+        defer { loading = false }
+        for key in keys {
+            guard let data = CloudSyncManager.shared.cloudData(forKey: key)
+            else { continue }
+            switch key {
+            case "favorites":
+                if let value = try? JSONDecoder().decode(
+                    [VodItem].self, from: data) { favorites = value }
+            case "history":
+                if let value = try? JSONDecoder().decode(
+                    [HistoryEntry].self, from: data) { history = value }
+            case "favoriteChannels":
+                if let value = try? JSONDecoder().decode(
+                    [LiveChannel].self, from: data) {
+                    favoriteChannels = value
+                }
+            default:
+                break
+            }
+            UserDefaults.standard.set(data, forKey: key)
+        }
     }
 
     var allSites: [Site] {
@@ -211,24 +243,22 @@ final class Store: ObservableObject {
         history = []
     }
 
-    // MARK: Persistence (UserDefaults; swap for iCloud KV later)
+    // MARK: Persistence (UserDefaults + iCloud KV，见 CloudSync.swift)
+    // 收藏/历史/收藏频道经 iCloud 同步（开关在设置 → 数据与缓存）；
+    // 订阅、网盘、媒体库等敏感数据只存本机，不同步。
 
     private func save<T: Encodable>(_ value: T, key: String) {
         guard !loading else { return }
         if let data = try? JSONEncoder().encode(value) {
             UserDefaults.standard.set(data, forKey: key)
-            // iCloud key-value sync for favorites/history across devices.
-            if key == "favorites" || key == "history" || key == "favoriteChannels" {
-                NSUbiquitousKeyValueStore.default.set(data, forKey: key)
-                NSUbiquitousKeyValueStore.default.synchronize()
-            }
+            CloudSyncManager.shared.pushStoreData(key: key, data: data)
         }
     }
 
     private func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
-        // Prefer iCloud copy when present (synced from another device).
-        if key == "favorites" || key == "history" || key == "favoriteChannels",
-           let cloud = NSUbiquitousKeyValueStore.default.data(forKey: key),
+        // 同步开启时优先云端副本（另一台设备同步过来的）。
+        if CloudSyncManager.storeKeys.contains(key),
+           let cloud = CloudSyncManager.shared.cloudData(forKey: key),
            let value = try? JSONDecoder().decode(type, from: cloud) {
             return value
         }
