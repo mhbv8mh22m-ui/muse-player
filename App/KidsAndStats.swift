@@ -540,6 +540,8 @@ enum EpisodeReminderService {
             guard let title = titles[id] else { return nil }
             return "《\(title)》更新了，现在共 \(count) 集"
         }
+        #if !os(tvOS)
+        // tvOS 的通知内容 API 不可用，电视上只在页面里显示结果。
         if !messages.isEmpty {
             let content = UNMutableNotificationContent()
             content.title = "追剧更新"
@@ -550,6 +552,7 @@ enum EpisodeReminderService {
                 content: content, trigger: nil)
             try? await UNUserNotificationCenter.current().add(request)
         }
+        #endif
         return messages
     }
 }
