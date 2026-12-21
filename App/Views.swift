@@ -73,6 +73,19 @@ extension View {
         .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
     }
 
+    /// 刘杰要求「字体大点」：把 Dynamic Type 抬高一档作为下限
+    /// （默认 large → xLarge，正文约 17→19pt、说明 13→15pt、
+    /// 标题同步 +2pt）。只设下限不封顶，用户系统里调得更大
+    /// 仍按用户的来。tvOS 本来字就大，不抬，避免海报墙/底栏溢出。
+    func museReadableTextSize() -> some View {
+        #if os(tvOS)
+        return AnyView(self)
+        #else
+        return AnyView(dynamicTypeSize(
+            DynamicTypeSize.xLarge...DynamicTypeSize.accessibility5))
+        #endif
+    }
+
     func cinemaBackground() -> some View {
         background {
             ZStack {
@@ -239,7 +252,7 @@ struct PosterCard: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
                 image.resizable().aspectRatio(2 / 3, contentMode: .fill)
             } placeholder: {
@@ -272,7 +285,7 @@ struct PosterCard: View {
             .overlay(alignment: .topTrailing) {
                 if let score = item.score, !score.isEmpty, score != "0.0" {
                     Text(score)
-                        .font(.caption2.bold())
+                        .font(.caption.bold())
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.ultraThinMaterial, in: Capsule())
                         .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
@@ -302,6 +315,8 @@ struct PosterCard: View {
                 if let remarks = item.remarks, !remarks.isEmpty {
                     Text(remarks)
                         .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Theme.amberGradient, in: Capsule())
                         .foregroundStyle(.white)
@@ -326,7 +341,7 @@ struct EmptyHint: View {
     let message: String
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             ZStack {
                 Circle().fill(Theme.amberGradient)
                     .frame(width: 64, height: 64)
@@ -336,11 +351,13 @@ struct EmptyHint: View {
                     .foregroundStyle(.black)
                     .offset(x: 2)
             }
-            Text(title).font(.headline)
+            Text(title).font(.title3.bold())
+                .multilineTextAlignment(.center)
             Text(message)
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .lineSpacing(3)
         }
         .padding(32)
         .frame(maxWidth: .infinity)
@@ -432,14 +449,15 @@ struct NowView: View {
                                             PosterCard(item: entry.item)
                                                 .frame(width: 130)
                                             Text(entry.episodeTitle)
-                                                .font(.caption)
+                                                .font(.footnote)
                                                 .foregroundStyle(.secondary)
+                                                .lineLimit(1)
                                             if entry.positionSeconds > 5 {
                                                 HStack(spacing: 4) {
                                                     Image(systemName: "play.fill")
-                                                        .font(.caption2)
+                                                        .font(.caption)
                                                     Text("看到 \(Int(entry.positionSeconds) / 60):\(String(format: "%02d", Int(entry.positionSeconds) % 60))")
-                                                        .font(.caption2)
+                                                        .font(.caption)
                                                 }
                                                 .foregroundStyle(Theme.amber)
                                             }
@@ -508,7 +526,7 @@ struct NowView: View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(Theme.amberGradient)
-                .frame(width: 4, height: 20)
+                .frame(width: 4, height: 24)
             Text(text).font(.title3.bold())
         }
         .padding(.horizontal)
@@ -634,7 +652,7 @@ struct CatalogView: View {
             Task { await load(page: 1) }
         }
         .font(.subheadline.weight(.semibold))
-        .padding(.horizontal, 14).padding(.vertical, 7)
+        .padding(.horizontal, 15).padding(.vertical, 8)
         .background(selectedCategory == id ? AnyShapeStyle(Theme.amberGradient)
                                            : AnyShapeStyle(.white.opacity(0.08)),
                     in: Capsule())
@@ -672,12 +690,15 @@ struct EpisodeChip: View {
 
     var body: some View {
         Text(title)
+            .font(.body)
             .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .fontWeight(focused ? .bold : .regular)
             .foregroundStyle(focused ? .black
                              : watched ? Theme.amber : .primary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 11)
             .background {
                 if focused {
                     RoundedRectangle(cornerRadius: 10)
@@ -738,8 +759,9 @@ struct DetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .shadow(color: .black.opacity(0.6), radius: 12, y: 8)
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
                         Text(item.title).font(.title2.bold())
+                            .lineSpacing(2)
                         if !item.metaLine.isEmpty {
                             Text(item.metaLine)
                                 .font(.subheadline)
@@ -770,6 +792,7 @@ struct DetailView: View {
                     Text(content)
                         .font(.body)
                         .foregroundStyle(.secondary)
+                        .lineSpacing(4)
                 }
 
                 if loadingDetail {
@@ -805,7 +828,7 @@ struct DetailView: View {
                                 Button(reversed ? "正序" : "倒序") {
                                     reversed.toggle()
                                 }
-                                .font(.caption)
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(Theme.amber)
                                 .buttonStyle(.droplet)
                             }
@@ -815,7 +838,7 @@ struct DetailView: View {
                                             #if os(tvOS)
                                             return 150
                                             #else
-                                            return 88
+                                            return 96
                                             #endif
                                         }()), spacing: 10)],
                                 spacing: 10
@@ -885,10 +908,10 @@ struct SearchView: View {
                                 Text("搜索历史").font(.headline)
                                 Spacer()
                                 Button("清空") { historyRaw = "" }
-                                    .font(.caption)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)],
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 10)],
                                       alignment: .leading, spacing: 10) {
                                 ForEach(history, id: \.self) { term in
                                     Button(term) {
@@ -896,7 +919,9 @@ struct SearchView: View {
                                         Task { await search() }
                                     }
                                     .font(.subheadline)
-                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                    .padding(.horizontal, 15).padding(.vertical, 9)
                                     .background(.ultraThinMaterial, in: Capsule())
                                     .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
                                     .buttonStyle(.droplet)
@@ -1138,7 +1163,7 @@ struct SettingsView: View {
                 .navigationTitle("设置")
             } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 20) {
                     statusCard
                     sectionLabel("播放体验")
                     experienceGrid
@@ -1146,6 +1171,9 @@ struct SettingsView: View {
                     preferenceList
                     Text("Muse One 不提供内容；片源、网盘与媒体库都来自你自己的配置。")
                         .font(.footnote).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .padding()
@@ -1167,7 +1195,7 @@ struct SettingsView: View {
 
     // MARK: Settings home (清爽首页 + 详细副页)
     private func sectionLabel(_ t: String) -> some View {
-        Text(t).font(.caption.bold()).foregroundStyle(.secondary)
+        Text(t).font(.footnote.bold()).foregroundStyle(.secondary)
             .padding(.leading, 4)
     }
 
@@ -1181,13 +1209,14 @@ struct SettingsView: View {
                         .offset(x: 2)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("MUSE ONE").font(.headline).tracking(3)
+                    Text("MUSE ONE").font(.headline).tracking(2)
                     Text("光影之间 · 发现好电影")
-                        .font(.caption).foregroundStyle(Theme.amber)
+                        .font(.footnote).foregroundStyle(Theme.amber)
                 }
                 Spacer()
                 Label(network.statusText, systemImage: "wifi")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             HStack(spacing: 10) {
                 statusChip("来源", "\(store.allSites.count)")
@@ -1197,6 +1226,7 @@ struct SettingsView: View {
             }
             Text("收藏与播放历史通过 iCloud 在你的设备间同步；密钥与 PIN 只存在本机。")
                 .font(.footnote).foregroundStyle(.secondary)
+                .lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16).glassCard()
@@ -1205,9 +1235,11 @@ struct SettingsView: View {
     private func statusChip(_ title: String, _ value: String) -> some View {
         VStack(spacing: 2) {
             Text(value).font(.subheadline.bold()).foregroundStyle(Theme.amber)
-            Text(title).font(.caption2).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 8)
+        .frame(maxWidth: .infinity).padding(.vertical, 9)
         .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
     }
 
@@ -1224,11 +1256,12 @@ struct SettingsView: View {
     private func experienceTile<Dest: View>(_ title: String, _ icon: String,
                                             @ViewBuilder dest: () -> Dest) -> some View {
         NavigationLink { dest() } label: {
-            VStack(spacing: 8) {
-                Image(systemName: icon).font(.title3).foregroundStyle(Theme.amber)
-                Text(title).font(.caption.bold())
+            VStack(spacing: 9) {
+                Image(systemName: icon).font(.title2).foregroundStyle(Theme.amber)
+                Text(title).font(.footnote.bold())
+                    .lineLimit(1).minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 14).glassCard()
+            .frame(maxWidth: .infinity).padding(.vertical, 15).glassCard()
         }
         .buttonStyle(.droplet)
     }
@@ -1262,17 +1295,19 @@ struct SettingsView: View {
         NavigationLink { dest() } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).foregroundStyle(Theme.amber)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).fontWeight(.semibold)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.semibold))
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.caption.bold()).foregroundStyle(.secondary)
+                    .font(.footnote.bold()).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.droplet)
@@ -1281,7 +1316,7 @@ struct SettingsView: View {
     private func subpage<Content: View>(_ title: String,
                                         @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
-            VStack(spacing: 18) { content() }.padding()
+            VStack(spacing: 20) { content() }.padding()
         }
         .cinemaBackground()
         .navigationTitle(title)
@@ -1436,7 +1471,7 @@ struct SettingsView: View {
                 .font(.title2.bold())
                 .tracking(6)
             Text("光影之间 · 发现好电影")
-                .font(.caption)
+                .font(.footnote)
                 .foregroundStyle(Theme.amber)
         }
         .padding(.vertical, 8)
@@ -1444,12 +1479,13 @@ struct SettingsView: View {
 
     private func card<Content: View>(_ title: String,
                                      @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             Text(title)
-                .font(.subheadline.bold())
+                .font(.headline)
                 .foregroundStyle(Theme.amber)
             content()
         }
+        .lineSpacing(3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .glassCard()
@@ -1461,7 +1497,7 @@ struct SettingsView: View {
             #if os(iOS)
             .textInputAutocapitalization(.never)
             #endif
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 13).padding(.vertical, 12)
             .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
     }
 
@@ -1474,7 +1510,7 @@ struct SettingsView: View {
             }
             .foregroundStyle(disabled ? .secondary : Theme.amber)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
         }
         .buttonStyle(.droplet)
         .disabled(disabled)
@@ -2285,14 +2321,16 @@ struct TabBarItem: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 4) {
             Image(systemName: tab.icon)
-                .font(.system(size: 23, weight: .semibold))
+                .font(.system(size: 25, weight: .semibold))
             Text(tab.title)
                 .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .foregroundStyle(focused || selected
-                         ? Theme.amber : Color.white.opacity(0.85))
+                         ? Theme.amber : Color.primary.opacity(0.92))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .background {
@@ -2347,9 +2385,10 @@ struct AssistantTabLabel: View {
             }
             .offset(y: -14)
             Text("助手")
-                .font(.caption2)
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
                 .foregroundStyle(focused || selected
-                                 ? Theme.amber : .secondary)
+                                 ? Theme.amber : Color.primary.opacity(0.92))
                 .offset(y: -12)
         }
         #if os(tvOS)
