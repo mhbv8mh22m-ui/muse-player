@@ -5,8 +5,8 @@ import AppKit
 #endif
 
 /// Launch animation: Muse walks out of the icon, climbs onto the
-/// MUSE letters and sits down. The bundled video is pre-edited to
-/// 5.6s: normal-speed footsteps while walking, then a short music
+/// MUSE ONE letters and sits down. The bundled video is pre-edited to
+/// 10s at normal speed: normal-speed footsteps while walking, then a short music
 /// sting as the slogan text appears (no voice-over). Plays at 1x,
 /// then the app fades to the main interface. Tap to skip.
 struct SplashView: View {

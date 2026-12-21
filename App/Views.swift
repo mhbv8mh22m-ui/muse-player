@@ -407,7 +407,7 @@ struct NowView: View {
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
                             title: "还没有订阅",
-                            message: "去「设置」导入你自己的 TVBox 订阅或直播列表，Muse 本身不提供任何内容。"
+                            message: "去「设置」导入你自己的 TVBox 订阅或直播列表，Muse One 本身不提供任何内容。"
                         )
                     }
 
@@ -1168,7 +1168,7 @@ struct SettingsView: View {
                     .foregroundStyle(.black)
                     .offset(x: 3)
             }
-            Text("M U S E")
+            Text("MUSE ONE")
                 .font(.title2.bold())
                 .tracking(6)
             Text("光影之间 · 发现好电影")
@@ -1447,7 +1447,7 @@ struct SettingsView: View {
 
     private var aiCard: some View {
         card("AI 助手") {
-            Text("填入任意 OpenAI 兼容接口的密钥，底部「Muse」页就能聊天推荐了。密钥只存在本机。")
+            Text("填入任意 OpenAI 兼容接口的密钥，底部助手 Muse 页就能聊天推荐了。密钥只存在本机。")
                 .font(.footnote).foregroundStyle(.secondary)
             field("接口地址", text: $aiEndpoint)
             SecureField("API 密钥", text: $aiKey)
@@ -1598,7 +1598,7 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(.droplet)
-            Text("Muse 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
+            Text("Muse One 只是一个播放器，不提供、不托管任何影视内容；显示的内容完全来自你自己导入的订阅和列表。请只使用你有权访问的来源。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

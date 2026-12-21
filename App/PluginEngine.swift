@@ -16,7 +16,7 @@ enum PluginError: LocalizedError {
         case .scriptFetch(let message):
             return "插件脚本加载失败：\(message)"
         case .unsupportedAsset(let name):
-            return "插件依赖了应用内资源「\(name)」，Muse 暂未内置该库"
+            return "插件依赖了应用内资源「\(name)」，Muse One 暂未内置该库"
         case .missingFunction(let site, let function):
             return "插件源「\(site)」没有实现 \(function)()"
         case .jsException(let site, let message):
@@ -880,7 +880,7 @@ enum ModuleTransform {
 
 enum SampleSpider {
     static let source = """
-    // Muse 内置示例 JS 插件：不访问任何影视站，只返回 Apple 官方示例流，
+    // Muse One 内置示例 JS 插件：不访问任何影视站，只返回 Apple 官方示例流，
     // 用来验证插件管线（init/home/category/detail/search/play）是否通畅。
     var SAMPLE = 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8';
     function item(id, name) {
@@ -904,7 +904,7 @@ enum SampleSpider {
     async function detail(id) {
       return JSON.stringify({ list: [{
         vod_id: id, vod_name: '示例影片', vod_pic: '',
-        vod_content: '这是 Muse 内置示例插件返回的详情，播放的是 Apple 官方 HLS 示例流。',
+        vod_content: '这是 Muse One 内置示例插件返回的详情，播放的是 Apple 官方 HLS 示例流。',
         vod_play_from: '示例线路',
         vod_play_url: '第1集$' + id + '-ep1#第2集$' + id + '-ep2'
       }]});

@@ -9,7 +9,7 @@ struct ContinueEntry: TimelineEntry {
 
 struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> ContinueEntry {
-        ContinueEntry(date: Date(), title: "Muse", episode: "光影之间 · 发现好电影")
+        ContinueEntry(date: Date(), title: "Muse One", episode: "光影之间 · 发现好电影")
     }
 
     func getSnapshot(in context: Context,
@@ -25,7 +25,7 @@ struct Provider: TimelineProvider {
 
     private func current() -> ContinueEntry {
         let defaults = UserDefaults(suiteName: "group.com.liujie.muse")
-        let title = defaults?.string(forKey: "widgetTitle") ?? "Muse"
+        let title = defaults?.string(forKey: "widgetTitle") ?? "Muse One"
         let episode = defaults?.string(forKey: "widgetEpisode")
             ?? "光影之间 · 发现好电影"
         return ContinueEntry(date: Date(), title: title, episode: episode)

@@ -27,7 +27,7 @@ targets:
     info:
       path: Generated/Muse-iOS-Info.plist
       properties:
-        CFBundleDisplayName: Muse
+        CFBundleDisplayName: Muse One
         UILaunchStoryboardName: ""
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -61,7 +61,7 @@ targets:
     info:
       path: Generated/Muse-macOS-Info.plist
       properties:
-        CFBundleDisplayName: Muse
+        CFBundleDisplayName: Muse One
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:
@@ -77,7 +77,7 @@ targets:
     info:
       path: Generated/Muse-tvOS-Info.plist
       properties:
-        CFBundleDisplayName: Muse
+        CFBundleDisplayName: Muse One
         UIBackgroundModes:
           - audio
         NSAppTransportSecurity:
@@ -110,7 +110,7 @@ targets:
     info:
       path: Generated/MuseWidget-Info.plist
       properties:
-        CFBundleDisplayName: Muse
+        CFBundleDisplayName: Muse One
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
