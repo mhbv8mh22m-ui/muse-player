@@ -1130,6 +1130,7 @@ struct SettingsView: View {
                     aiCard
                     playCard
                     downloadCard
+                    historyCard
                     aboutCard2
                 }
                 .padding()
@@ -1579,6 +1580,33 @@ struct SettingsView: View {
         }
     }
 
+    private var historyCard: some View {
+        card("播放历史") {
+            NavigationLink {
+                PlaybackHistoryView()
+            } label: {
+                HStack {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .foregroundStyle(Theme.amber)
+                    Text("播放历史")
+                    Spacer()
+                    Text(store.history.isEmpty ? "暂无记录" : "\(store.history.count) 条")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.droplet)
+            if let latest = store.history.first {
+                Text("最近在看：\(latest.item.title) · \(latest.episodeTitle)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
     private var aboutCard2: some View {
         card("关于") {
             NavigationLink {
@@ -1617,6 +1645,148 @@ struct SettingsView: View {
     }
 }
 
+
+/// Playback history list (Settings → 播放历史). Tapping an entry resumes
+/// playback at the saved position; entries can be deleted one by one or
+/// cleared all at once.
+struct PlaybackHistoryView: View {
+    @EnvironmentObject private var store: Store
+    @State private var confirmingClear = false
+
+    var body: some View {
+        Group {
+            if store.history.isEmpty {
+                EmptyHint(title: "还没有播放历史",
+                          message: "看过的影片会自动记在这里，点一下就能接着看。")
+            } else {
+                List(store.history) { entry in
+                    NavigationLink {
+                        PlayerView(
+                            title: "\(entry.item.title) · \(entry.episodeTitle)",
+                            urlString: entry.episodeURL,
+                            vodItem: entry.item,
+                            episode: Episode(
+                                sourceName: "",
+                                title: entry.episodeTitle,
+                                urlString: entry.episodeURL
+                            )
+                        )
+                    } label: {
+                        HistoryRow(entry: entry)
+                    }
+                    .listRowBackground(Color.clear)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            store.removeHistory(entry)
+                        } label: {
+                            Label("删除这条记录", systemImage: "trash")
+                        }
+                    }
+                    #if !os(tvOS)
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            store.removeHistory(entry)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                    #endif
+                }
+                #if !os(tvOS)
+                .scrollContentBackground(.hidden)
+                #endif
+            }
+        }
+        .cinemaBackground()
+        .navigationTitle("播放历史")
+        .toolbar {
+            if !store.history.isEmpty {
+                Button("清空", role: .destructive) {
+                    confirmingClear = true
+                }
+            }
+        }
+        .confirmationDialog("清空全部播放历史？", isPresented: $confirmingClear,
+                            titleVisibility: .visible) {
+            Button("清空全部", role: .destructive) {
+                store.clearHistory()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("共 \(store.history.count) 条记录，清空后无法恢复。")
+        }
+    }
+}
+
+private struct HistoryRow: View {
+    let entry: HistoryEntry
+
+    var body: some View {
+        HStack(spacing: 12) {
+            poster
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.item.title)
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+                Text(entry.episodeTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    if entry.positionSeconds > 5 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "play.fill")
+                                .font(.caption2)
+                            Text("看到 \(Self.timeText(entry.positionSeconds))")
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(Theme.amber)
+                    }
+                    Text(Self.dateText(entry.updatedAt))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var poster: some View {
+        if let pic = entry.item.pic, let url = URL(string: pic) {
+            AsyncImage(url: url) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                Color.white.opacity(0.06)
+            }
+            .frame(width: 46, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.white.opacity(0.06))
+                Image(systemName: "play.rectangle")
+                    .foregroundStyle(Theme.amber)
+            }
+            .frame(width: 46, height: 64)
+        }
+    }
+
+    private static func timeText(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        if total >= 3600 {
+            return "\(total / 3600):\(String(format: "%02d", (total % 3600) / 60)):\(String(format: "%02d", total % 60))"
+        }
+        return "\(total / 60):\(String(format: "%02d", total % 60))"
+    }
+
+    private static func dateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
 
 /// Resolves an episode through the spider's play() when needed, then
 /// hands the direct URL (and any required headers) to the player.
