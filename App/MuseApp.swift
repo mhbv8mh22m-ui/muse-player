@@ -97,7 +97,7 @@ struct GlassTabBar: View {
                     } label: {
                         TabBarItem(tab: tab, selected: selection == tab)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                 }
             }
         }
@@ -137,7 +137,7 @@ struct GlassTabBar: View {
             AssistantTabLabel(selected: selection == .assistant,
                               breathe: breathe, spin: spin)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
     }
 
 }
