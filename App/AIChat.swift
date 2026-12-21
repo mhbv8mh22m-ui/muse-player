@@ -287,12 +287,13 @@ struct AIChatView: View {
         var chips: [String] = []
         if presence.isWatching {
             chips += [presence.isPlaying ? "暂停" : "继续播放",
-                      "下一集", "1.5倍速", "快进30秒"]
+                      "下一集", "前情回顾", "1.5倍速", "快进30秒"]
         }
         if lastItem != nil || lastHot != nil {
             chips += ["就看这个", "换一个", "这个怎么样", "加入收藏"]
         }
-        chips += ["继续看上次的", "推荐一部", "想笑一下",
+        chips += ["今晚看什么", "四个人聚会两小时想笑一下",
+                  "继续看上次的", "推荐一部", "想笑一下",
                   "深夜看点安静的", "有什么热门", "我的收藏",
                   "你记得我什么", "你能做什么"]
         var seen = Set<String>()
@@ -489,6 +490,12 @@ struct AIChatView: View {
             playbackReply(.rate(next))
         case .followUp(let followUp):
             await followUpReply(followUp)
+        case .tonightPick:
+            await tonightReply()
+        case .groupPlan(let plan):
+            await groupReply(plan)
+        case .spoilerQuestion(let question):
+            await spoilerReply(question)
         case .companion(let on):
             companionMode = on
             presence.companionVisible = on && presence.isWatching
@@ -653,7 +660,10 @@ struct AIChatView: View {
             memoryRaw: aiMemory,
             watchedTitles: Set(store.history.map(\.item.title)),
             favoriteTitles: Set(store.favorites.map(\.title)),
-            seed: AssistantPhrases.daySeed)
+            seed: AssistantPhrases.daySeed,
+            tasteGenres: AssistantMemory.tasteProfile(
+                favorites: store.favorites, history: store.history)
+                .map(\.genre))
         let hot = (try? await DiscoverFeed.doubanHot()) ?? []
         busyLabel = nil
 
@@ -703,6 +713,145 @@ struct AIChatView: View {
         } else {
             reply("一时没挑出来：收藏历史里没对口的，热门榜也没拉到。告诉我一个片名，我直接帮你搜源。")
         }
+    }
+
+    // MARK: 2.0 今晚一键 / 组局 / 防剧透
+
+    private func localCandidates() -> [VodItem] {
+        var seen = Set<String>()
+        return (store.favorites + store.history.map(\.item)).filter {
+            seen.insert($0.title).inserted
+        }
+    }
+
+    private func tonightReply() async {
+        busyLabel = "正在替你定今晚这一部…"
+        presence.chatThinking(searching: true)
+        let taste = AssistantMemory.tasteProfile(
+            favorites: store.favorites, history: store.history).map(\.genre)
+        let pick = TonightPick.choose(
+            candidates: localCandidates(), memoryRaw: aiMemory,
+            watchedTitles: Set(store.history.map(\.item.title)),
+            favoriteTitles: Set(store.favorites.map(\.title)),
+            tasteGenres: taste, seed: AssistantPhrases.daySeed)
+        let hot = pick == nil
+            ? ((try? await DiscoverFeed.doubanHot()) ?? []) : []
+        busyLabel = nil
+        if let pick {
+            lastItem = pick.item
+            lastHot = nil
+            candidateQueue = localCandidates().filter {
+                $0.title != pick.item.title
+            }
+            reply("今晚就看「\(pick.item.title)」。"
+                  + TonightPick.reasonText(pick)
+                  + "说「就看这个」我直接开播，不合心意说「换一个」。",
+                  items: [pick.item], proud: true)
+        } else if let first = hot.first {
+            let picks = hot.prefix(6).map {
+                HotPick(title: $0.title, rating: $0.rating, poster: $0.poster)
+            }
+            lastHot = picks.first
+            lastItem = nil
+            hotQueue = Array(picks.dropFirst())
+            reply("你的片单还是空的，今晚先从热门里定「\(first.title)」"
+                  + (first.rating.map { "（\($0) 分）" } ?? "")
+                  + "。说「就看这个」我去你的源里搜；告诉我「记住我喜欢科幻」这类偏好，明晚我挑得更准。",
+                  hotPicks: picks, proud: true)
+        } else {
+            reply("今晚还没法替你定：收藏历史是空的，热门榜也没拉到。先导入订阅或收藏一部，明晚我就能一键帮你挑。")
+        }
+    }
+
+    private func groupReply(_ plan: GroupPlanRequest) async {
+        busyLabel = "正在给你们组局挑片…"
+        presence.chatThinking(searching: true)
+        let taste = AssistantMemory.tasteProfile(
+            favorites: store.favorites, history: store.history).map(\.genre)
+        let ranked = AssistantRecommender.rank(
+            candidates: localCandidates(), mood: plan.mood,
+            genre: plan.genre, memoryRaw: aiMemory,
+            watchedTitles: Set(store.history.map(\.item.title)),
+            favoriteTitles: Set(store.favorites.map(\.title)),
+            seed: AssistantPhrases.daySeed, tasteGenres: taste)
+        let hot = ranked.isEmpty
+            ? ((try? await DiscoverFeed.doubanHot()) ?? []) : []
+        busyLabel = nil
+        var lines = ["组局方案定好了：\(plan.summary)。",
+                     plan.vibeText, plan.scheduleText]
+        if let main = ranked.first {
+            lastItem = main.item
+            lastHot = nil
+            candidateQueue = ranked.dropFirst().map(\.item)
+            lines.append("主片：「\(main.item.title)」"
+                         + (main.reasons.isEmpty ? ""
+                            : "——" + main.reasons.prefix(2)
+                                .joined(separator: "，")) + "。")
+            if ranked.count > 1 {
+                lines.append("备选：「\(ranked[1].item.title)」"
+                             + (ranked.count > 2
+                                ? "、「\(ranked[2].item.title)」" : "")
+                             + "，主片不合大家心意就换。")
+            }
+            lines.append("片长以详情页为准。说「就看这个」开播主片。")
+            reply(lines.joined(separator: "\n"),
+                  items: ranked.prefix(4).map(\.item), proud: true)
+        } else if !hot.isEmpty {
+            let picks = hot.prefix(6).map {
+                HotPick(title: $0.title, rating: $0.rating, poster: $0.poster)
+            }
+            lastHot = picks.first
+            lastItem = nil
+            hotQueue = Array(picks.dropFirst())
+            lines.append("你的片单里没对口的，先从热门里选主片「\(picks[0].title)」，备选在下面。点海报我帮你搜源。")
+            reply(lines.joined(separator: "\n"), hotPicks: picks,
+                  proud: true)
+        } else {
+            lines.append("不过你的收藏历史是空的、热门榜也没拉到。告诉我一个大家想看的类型或片名，我马上补上片单。")
+            reply(lines.joined(separator: "\n"))
+        }
+    }
+
+    /// 当前进度上下文：正在播的优先，其次刚聊的片 + 历史进度。
+    private func progressContext() -> (WatchProgressContext?, VodItem?) {
+        if presence.isWatching, let playing = presence.nowPlayingTitle {
+            let parts = playing.components(separatedBy: " · ")
+            let title = parts.first ?? playing
+            let episode = parts.count > 1 ? parts[1] : nil
+            let entry = store.history.first { $0.item.title == title }
+            return (WatchProgressContext(
+                title: title, episodeTitle: episode,
+                episodeNumber: episode.flatMap {
+                    WatchProgressContext.episodeNumber(in: $0)
+                },
+                positionSeconds: entry?.positionSeconds ?? 0),
+                    entry?.item ?? lastItem)
+        }
+        if let entry = store.history.first {
+            return (WatchProgressContext(
+                title: entry.item.title, episodeTitle: entry.episodeTitle,
+                episodeNumber: WatchProgressContext.episodeNumber(
+                    in: entry.episodeTitle),
+                positionSeconds: entry.positionSeconds), entry.item)
+        }
+        if let item = lastItem {
+            return (WatchProgressContext(title: item.title), item)
+        }
+        return (nil, nil)
+    }
+
+    private func spoilerReply(_ question: String) async {
+        let (context, item) = progressContext()
+        // 有 Key 时让大模型答，但提示词里封顶到当前进度；
+        // 没 Key 用本地规则，同样绝不讲未来剧情。
+        if !apiKey.isEmpty, context != nil {
+            await streamLLM(extraSystem:
+                SpoilerGuard.promptConstraint(context: context))
+            return
+        }
+        reply(SpoilerGuard.localReply(question: question,
+                                      context: context, item: item),
+              items: item.map { [$0] } ?? [])
     }
 
     private func memorySummary() -> String {
@@ -912,7 +1061,7 @@ struct AIChatView: View {
         await streamLLM()
     }
 
-    private func streamLLM() async {
+    private func streamLLM(extraSystem: String = "") async {
         busyLabel = "\(assistantName) 正在想…"
         presence.chatThinking()
         defer {
@@ -937,7 +1086,10 @@ struct AIChatView: View {
         他收藏了：\(favTitles.isEmpty ? "暂无" : favTitles)。\
         他偏爱类型：\(taste.isEmpty ? "还不了解" : taste)。\
         他让你记住的偏好：\(aiMemory.isEmpty ? "暂无" : aiMemory)。\
-        \(presence.isWatching ? "他正在看「\(presence.nowPlayingTitle ?? "")」。" : "")
+        \(presence.isWatching ? "他正在看「\(presence.nowPlayingTitle ?? "")」。" : "")\
+        推荐时要运用他的偏好记忆并说明理由（如「你说过喜欢科幻」）。\
+        \(SpoilerGuard.promptConstraint(context: progressContext().0))\
+        \(extraSystem)
         """
         var payload: [[String: String]] = [["role": "system", "content": system]]
         payload += messages.suffix(12).map {
