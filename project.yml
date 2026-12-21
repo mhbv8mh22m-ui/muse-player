@@ -39,6 +39,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSMicrophoneUsageDescription: "用于和 AI 助手语音对话"
         NSSpeechRecognitionUsageDescription: "用于把你的语音转成文字"
+        NSLocalNetworkUsageDescription: "用于连接家里的 Emby/Jellyfin/Plex 服务器和手机遥控电视"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
@@ -58,6 +59,8 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        com.apple.security.files.user-selected.read-write: true
     info:
       path: Generated/Muse-macOS-Info.plist
       properties:
@@ -82,6 +85,7 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "用于连接家里的 Emby/Jellyfin/Plex 服务器和手机遥控电视"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
