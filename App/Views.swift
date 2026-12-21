@@ -1218,16 +1218,24 @@ struct SettingsView: View {
 
     private var subscriptionCard: some View {
         card("订阅源") {
-            field("订阅地址（JSON）", text: $subscriptionURL)
+            field("订阅地址（单仓 / 多仓 JSON）", text: $subscriptionURL)
             amberButton("添加订阅源", disabled: busy || subscriptionURL.isEmpty) {
                 run {
-                    try await store.importSubscription(urlString: subscriptionURL)
+                    let warehouses = try await store.importSubscription(
+                        urlString: subscriptionURL
+                    )
                     subscriptionURL = ""
                     let jsCount = store.allSites.filter(\.isJSPlugin).count
                     let jsonCount = store.allSites.filter(\.isJSONCMS).count
-                    return "订阅导入成功，共 \(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
+                    let head = warehouses > 1
+                        ? "多仓导入成功，共展开 \(warehouses) 个仓库、"
+                        : "订阅导入成功，共 "
+                    return "\(head)\(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
                 }
             }
+            Text("单仓、多仓都能添加：多仓会自动展开成多个仓库，逐个出现在下面的已导入列表里，可单独删除。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             if !store.subscriptions.isEmpty {
                 amberButton("从订阅拉取直播列表", disabled: busy) {
                     run {
