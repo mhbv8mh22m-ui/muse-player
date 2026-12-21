@@ -298,7 +298,7 @@ struct DiscoverView: View {
 
     private func tmdbTrending() async throws -> [DiscoverItem] {
         guard !tmdbKey.isEmpty else {
-            throw PlayerError.message("先在「设置 → 发现」填入你的 TMDB API 密钥。")
+            throw PlayerError.message("先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。")
         }
         let url = "https://api.themoviedb.org/3/trending/all/week?api_key=\(tmdbKey)&language=zh-CN"
         let data = try await APIClient.fetchData(url)
