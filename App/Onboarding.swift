@@ -100,6 +100,7 @@ struct OnboardingView: View {
             .padding(.top, 18)
         }
         .foregroundStyle(.white)
+        #if !os(tvOS)
         .gesture(
             DragGesture(minimumDistance: 40)
                 .onEnded { value in
@@ -110,6 +111,7 @@ struct OnboardingView: View {
                     }
                 }
         )
+        #endif
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.linear(duration: 46).repeatForever(autoreverses: false)) {
