@@ -263,4 +263,11 @@ extension MuseTests {
         XCTAssertEqual(results[0].fileId, 777)
         XCTAssertEqual(results[0].language, "zh-cn")
     }
+
+    func testOnboardingPages() {
+        XCTAssertEqual(Onboarding.pages.count, 4)
+        XCTAssertFalse(Onboarding.isLast(0))
+        XCTAssertTrue(Onboarding.isLast(Onboarding.pages.count - 1))
+        XCTAssertEqual(Onboarding.pages.last?.title, "准备好了")
+    }
 }
