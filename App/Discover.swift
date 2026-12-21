@@ -73,9 +73,9 @@ struct DiscoverView: View {
                              ("grid4", "四列"), ("list", "列表")],
                             id: \.0) { value, label in
                         Button(label) { layout = value }
-                            .font(.caption.bold())
+                            .font(.subheadline.weight(.bold))
                             .lineLimit(1)
-                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
                             .background(layout == value
                                         ? Theme.amber : Color.black.opacity(0.05),
                                         in: Capsule())
@@ -113,7 +113,7 @@ struct DiscoverView: View {
                                         AsyncImage(url: URL(string: item.poster ?? "")) { image in
                                             image.resizable().scaledToFill()
                                         } placeholder: { Theme.amberGradient }
-                                        .frame(height: 420)
+                                        .frame(height: 500)
                                         .clipped()
                                         LinearGradient(
                                             colors: [.clear, .black.opacity(0.9)],
@@ -149,7 +149,7 @@ struct DiscoverView: View {
                             #else
                             .tabViewStyle(.page(indexDisplayMode: .always))
                             #endif
-                            .frame(height: 420)
+                            .frame(height: 500)
                         }
                       if layout == "grid2" && !sortedItems.isEmpty {
                         pagedPosterWall

@@ -272,10 +272,13 @@ struct PlayerView: View {
                     Image(systemName: "bolt.fill").font(.caption2)
                 }
             }
+            .font(.subheadline.weight(.bold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(.black.opacity(0.55), in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(Color.black.opacity(0.45), in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.7),
+                                            lineWidth: 1.2))
         }
         .buttonStyle(.plain)
         .padding(12)
@@ -461,7 +464,7 @@ struct PlayerView: View {
                     } label: {
                         AvatarVideoView(
                             fixedMood: companionEmotion.mood.rawValue)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 62, height: 62)
                             .clipShape(Circle())
                             .overlay(Circle().strokeBorder(
                                 companionGlow.opacity(0.85), lineWidth: 2))
@@ -539,13 +542,14 @@ struct PlayerView: View {
     private var subtitleOverlay: some View {
         if !currentCue.isEmpty {
             Text(currentCue)
-                .font(.headline)
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, 16).padding(.vertical, 9)
                 .background(.black.opacity(0.65),
-                            in: RoundedRectangle(cornerRadius: 8))
-                .padding(.bottom, 48)
+                            in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 56)
         }
     }
 
@@ -652,11 +656,14 @@ struct PlayerView: View {
             Label(seekHint,
                   systemImage: seekHint.hasPrefix("快进")
                       ? "goforward.10" : "gobackward.10")
-                .font(.title3.bold())
-                .padding(.horizontal, 18).padding(.vertical, 10)
+                .font(.title2.weight(.black))
+                .padding(.horizontal, 24).padding(.vertical, 14)
                 .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
-                .foregroundStyle(Theme.amber)
+                .background(Color.black.opacity(0.45), in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.8),
+                                                lineWidth: 1.5))
+                .shadow(color: Theme.amber.opacity(0.4), radius: 16)
+                .foregroundStyle(.white)
                 .transition(.opacity)
         }
     }

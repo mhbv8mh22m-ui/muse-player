@@ -137,14 +137,14 @@ struct AIChatView: View {
     private var header: some View {
         HStack(spacing: 12) {
             AvatarVideoView(fixedMood: presence.mood.rawValue)
-                .frame(width: 54, height: 54)
+                .frame(width: 72, height: 72)
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(
                     Theme.amber.opacity(0.8), lineWidth: 2))
                 .shadow(color: Theme.amber.opacity(0.6), radius: 10)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(assistantName).font(.headline)
+                    Text(assistantName).font(.title2.weight(.black))
                     Text(presence.emotion.label)
                         .font(.caption.bold())
                         .padding(.horizontal, 8).padding(.vertical, 2)
@@ -154,8 +154,9 @@ struct AIChatView: View {
                 Text(presence.statusText)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text("只有 Muse One 有我陪你看 · 喊「\(assistantName)」能叫醒我")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("陪你挑、陪你看")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.amber)
                     .lineLimit(1)
             }
             Spacer()
@@ -222,13 +223,18 @@ struct AIChatView: View {
                 Text(message.text)
                     .font(.body)
                     .lineSpacing(3)
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .background(
                         message.role == "user"
-                            ? Theme.amber.opacity(0.9)
-                            : Color.black.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 16))
+                            ? AnyShapeStyle(Theme.amberGradient)
+                            : AnyShapeStyle(Color.white),
+                        in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20)
+                        .strokeBorder(Color.black.opacity(
+                            message.role == "user" ? 0 : 0.06)))
+                    .shadow(color: .black.opacity(0.06),
+                            radius: 8, y: 3)
                     .foregroundStyle(message.role == "user" ? .black : .primary)
                 if message.role != "user" { Spacer() }
             }
@@ -240,7 +246,7 @@ struct AIChatView: View {
                                 lastItem = item
                                 navItem = item
                             } label: {
-                                PosterCard(item: item).frame(width: 118)
+                                PosterCard(item: item).frame(width: 142)
                             }
                             .buttonStyle(.plain)
                         }
@@ -256,7 +262,7 @@ struct AIChatView: View {
                                 lastHot = pick
                                 send("搜一下\(pick.title)")
                             } label: {
-                                HotPickCard(pick: pick).frame(width: 118)
+                                HotPickCard(pick: pick).frame(width: 142)
                             }
                             .buttonStyle(.plain)
                         }
@@ -308,9 +314,12 @@ struct AIChatView: View {
             HStack(spacing: 8) {
                 ForEach(chipTitles, id: \.self) { chip in
                     Button(chip) { send(chip) }
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 16).padding(.vertical, 11)
+                        .background(Color.white, in: Capsule())
+                        .shadow(color: .black.opacity(0.06),
+                                radius: 6, y: 2)
                         .overlay(Capsule().strokeBorder(
                             Theme.amber.opacity(0.4)))
                         .buttonStyle(.droplet)
@@ -327,10 +336,14 @@ struct AIChatView: View {
             TextField(voice.listening ? "正在听… \(voice.transcript)"
                       : "跟\(assistantName)说点什么…", text: $input)
                 .font(.body)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 12)
-                .background(Color.black.opacity(0.05),
-                            in: RoundedRectangle(cornerRadius: 20))
+                .padding(.horizontal, 17)
+                .padding(.vertical, 14)
+                .background(Color.white,
+                            in: RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(Theme.amber.opacity(0.45),
+                                  lineWidth: 1.2))
+                .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
                 .onSubmit { send(input) }
             #if !os(tvOS)
             Button {

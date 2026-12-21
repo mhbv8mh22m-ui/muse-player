@@ -151,13 +151,13 @@ struct GlassTabBar: View {
         .background {
             // 底栏不能太透、标签必须清楚可读：用更实的 regular
             // 毛玻璃再压一层底色，玻璃感保留但文字不被背景吃掉。
-            RoundedRectangle(cornerRadius: 28)
+            RoundedRectangle(cornerRadius: 32)
                 .fill(.regularMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 28)
+                .overlay(RoundedRectangle(cornerRadius: 32)
                     .fill(Theme.isLight
-                          ? Color.white.opacity(0.35)
+                          ? Color.white.opacity(0.72)
                           : Color.black.opacity(0.38)))
-                .overlay(RoundedRectangle(cornerRadius: 28)
+                .overlay(RoundedRectangle(cornerRadius: 32)
                     .strokeBorder(
                         LinearGradient(
                             colors: [Theme.amber.opacity(0.6),
@@ -168,8 +168,8 @@ struct GlassTabBar: View {
                 .shadow(color: Theme.amber.opacity(0.25), radius: 18, y: 6)
                 .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
         .onAppear {
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                 breathe = true

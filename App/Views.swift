@@ -57,7 +57,7 @@ enum Theme {
 
 extension View {
     /// Frosted-glass (毛玻璃) card: blur material + light edge + soft shadow.
-    func glassCard(cornerRadius: CGFloat = 18) -> some View {
+    func glassCard(cornerRadius: CGFloat = 22) -> some View {
         let intensity = UserDefaults.standard.double(forKey: "glassIntensity")
         let material: Material = intensity < 0.33 ? .ultraThinMaterial
             : intensity < 0.66 ? .thinMaterial : .regularMaterial
@@ -74,8 +74,8 @@ extension View {
                                startPoint: .topLeading,
                                endPoint: .bottomTrailing),
                 lineWidth: 1))
-        .shadow(color: .black.opacity(Theme.isLight ? 0.08 : 0.35),
-                radius: Theme.isLight ? 10 : 14, y: 4)
+        .shadow(color: .black.opacity(Theme.isLight ? 0.07 : 0.35),
+                radius: Theme.isLight ? 16 : 14, y: 6)
     }
 
     /// 刘杰要求「字体大点」：把 Dynamic Type 抬高一档作为下限
@@ -683,7 +683,7 @@ struct NowView: View {
         HStack(alignment: .center, spacing: 14) {
             ZStack(alignment: .topTrailing) {
                 Text("ONE")
-                    .font(.system(size: 64, weight: .black,
+                    .font(.system(size: 78, weight: .black,
                                   design: .rounded))
                     .foregroundStyle(.black)
                     .kerning(2)
@@ -914,10 +914,10 @@ struct NowView: View {
 
     private func sectionTitle(_ text: String) -> some View {
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 2)
+            RoundedRectangle(cornerRadius: 3)
                 .fill(Theme.amberGradient)
-                .frame(width: 4, height: 24)
-            Text(text).font(.title3.bold())
+                .frame(width: 6, height: 30)
+            Text(text).font(.title2.weight(.black))
         }
         .padding(.horizontal, 12)
     }
@@ -1095,18 +1095,18 @@ struct EpisodeChip: View {
 
     var body: some View {
         Text(title)
-            .font(.body)
+            .font(.headline)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
-            .fontWeight(focused ? .bold : .regular)
+            .fontWeight(focused ? .bold : .semibold)
             .foregroundStyle(focused ? .black
                              : watched ? Theme.amber : .primary)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 6)
-            .padding(.vertical, 11)
+            .padding(.vertical, 15)
             .background {
                 if focused {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 14)
                         .fill(Theme.amberGradient)
                 } else {
                     RoundedRectangle(cornerRadius: 10)
@@ -1138,20 +1138,29 @@ struct DetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
+                // 详情头图铺满屏幕宽度（2.0 大改，不再是内缩小卡）
                 if let pic = item.pic, let picURL = URL(string: pic) {
                     AsyncImage(url: picURL) { image in
-                        image.resizable().aspectRatio(16 / 9, contentMode: .fill)
+                        image.resizable().aspectRatio(4 / 3, contentMode: .fill)
                     } placeholder: {
-                        Color.black.opacity(0.05).aspectRatio(16 / 9, contentMode: .fill)
+                        Theme.amberGradient.aspectRatio(4 / 3, contentMode: .fill)
                     }
                     .frame(maxWidth: .infinity)
                     .clipped()
-                    .overlay(LinearGradient(colors: [.clear, .black.opacity(0.9)],
-                                            startPoint: .center, endPoint: .bottom))
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20)
-                        .strokeBorder(Color.black.opacity(0.08)))
+                    .overlay(LinearGradient(
+                        colors: [.clear, .black.opacity(0.55)],
+                        startPoint: .center, endPoint: .bottom))
+                    .overlay(alignment: .bottomLeading) {
+                        Text(item.title)
+                            .font(.largeTitle.weight(.black))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .shadow(color: .black.opacity(0.5),
+                                    radius: 6, y: 2)
+                            .padding(14)
+                    }
+                    .posterReveal(seed: item.title)
                 }
                 HStack(alignment: .top, spacing: 16) {
                     AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
@@ -1160,12 +1169,12 @@ struct DetailView: View {
                         Color.secondary.opacity(0.15)
                             .aspectRatio(2 / 3, contentMode: .fill)
                     }
-                    .frame(width: 120)
+                    .frame(width: 138)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .shadow(color: .black.opacity(0.6), radius: 12, y: 8)
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(item.title).font(.title2.bold())
+                        Text(item.title).font(.title.weight(.black))
                             .lineSpacing(2)
                         if !item.metaLine.isEmpty {
                             Text(item.metaLine)
@@ -1192,12 +1201,14 @@ struct DetailView: View {
                     }
                     Spacer()
                 }
+                .padding(.horizontal, 12)
 
                 if let content = item.content?.strippedHTML, !content.isEmpty {
                     Text(content)
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
+                        .padding(.horizontal, 12)
                 }
 
                 if loadingDetail {
@@ -1215,20 +1226,22 @@ struct DetailView: View {
                                 Image(systemName: "play.fill")
                                 Text("立即播放").fontWeight(.bold)
                             }
+                            .font(.title3)
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
+                            .padding(.vertical, 17)
                             .background(Theme.amberGradient,
-                                        in: RoundedRectangle(cornerRadius: 14))
-                            .shadow(color: Theme.amber.opacity(0.45), radius: 12)
+                                        in: RoundedRectangle(cornerRadius: 18))
+                            .shadow(color: Theme.amber.opacity(0.45), radius: 14)
                         }
                         .buttonStyle(.droplet)
+                        .padding(.horizontal, 12)
                     }
 
                     ForEach(item.episodeGroups, id: \.source) { group in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Text(group.source).font(.headline)
+                                Text(group.source).font(.title3.weight(.black))
                                 Spacer()
                                 Button(reversed ? "正序" : "倒序") {
                                     reversed.toggle()
@@ -1261,10 +1274,11 @@ struct DetailView: View {
                                 }
                             }
                         }
+                        .padding(.horizontal, 12)
                     }
                 }
             }
-            .padding()
+            .padding(.bottom, 18)
         }
         .cinemaBackground()
         .navigationTitle(item.title)
@@ -1600,7 +1614,7 @@ struct SettingsView: View {
                 .navigationTitle("设置")
             } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     brandHeader
                     sectionCard("订阅源与网盘",
                                 "antenna.radiowaves.left.and.right",
@@ -1624,7 +1638,8 @@ struct SettingsView: View {
                         .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .padding()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
             .cinemaBackground()
             .navigationTitle("设置")
@@ -1645,54 +1660,73 @@ struct SettingsView: View {
     // MARK: 首页大板块卡片 + 摘要
 
     private var brandHeader: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(Theme.amberGradient).frame(width: 52, height: 52)
-                    .shadow(color: Theme.amber.opacity(0.7), radius: 14)
-                Image(systemName: "play.fill").foregroundStyle(.black)
-                    .offset(x: 2)
+        // 设置首页（Rex 式清爽结构感觉、原创实现）：大 ONE +
+        // 探头 Muse + 一行主字，下面 7 大板块大卡片进副页。
+        HStack(alignment: .center, spacing: 14) {
+            ZStack(alignment: .topTrailing) {
+                Text("ONE")
+                    .font(.system(size: 56, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(.primary)
+                    .kerning(1)
+                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                    .frame(width: 38, height: 38)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber, lineWidth: 2.5))
+                    .shadow(color: Theme.amber.opacity(0.45), radius: 8)
+                    .offset(x: 14, y: -10)
+                    .rotationEffect(.degrees(8))
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("MUSE ONE").font(.headline).tracking(2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("设置").font(.largeTitle.weight(.black))
                 Text("光影之间 · 发现好电影")
-                    .font(.footnote).foregroundStyle(Theme.amber)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.amber)
             }
             Spacer()
             Label(network.statusText, systemImage: "wifi")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color.black.opacity(0.04), in: Capsule())
         }
-        .padding(.horizontal, 4).padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
     }
 
     private func sectionCard<Dest: View>(_ title: String, _ icon: String,
                                          _ summary: String,
                                          @ViewBuilder dest: () -> Dest) -> some View {
+        // 只留主字：大图标块 + 大标题，不堆小字说明
         NavigationLink { dest() } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 13)
-                        .fill(Theme.amber.opacity(0.16))
-                        .frame(width: 48, height: 48)
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(Theme.amberGradient)
+                        .frame(width: 58, height: 58)
+                        .shadow(color: Theme.amber.opacity(0.4),
+                                radius: 10, y: 4)
                     Image(systemName: icon)
-                        .font(.title3).foregroundStyle(Theme.amber)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.black)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline)
-                    Text(summary).font(.footnote).foregroundStyle(.secondary)
-                        .lineLimit(2).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .multilineTextAlignment(.leading)
-                }
+                Text(title).font(.title3.weight(.black))
+                    .foregroundStyle(.primary)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.footnote.bold()).foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.black))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Color.black.opacity(0.04), in: Circle())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16).glassCard()
+            .padding(18).glassCard()
             .contentShape(Rectangle())
         }
         .buttonStyle(.droplet)
+        .accessibilityLabel("\(title)。\(summary)")
     }
 
     private var sourcesSummary: String {
@@ -1745,7 +1779,9 @@ struct SettingsView: View {
     private func subpage<Content: View>(_ title: String,
                                         @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
-            VStack(spacing: 20) { content() }.padding()
+            VStack(spacing: 16) { content() }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 14)
         }
         .cinemaBackground()
         .navigationTitle(title)
@@ -1863,13 +1899,13 @@ struct SettingsView: View {
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title)
-                .font(.headline)
-                .foregroundStyle(Theme.amber)
+                .font(.title3.weight(.black))
+                .foregroundStyle(.primary)
             content()
         }
         .lineSpacing(3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .padding(18)
         .glassCard()
     }
 
@@ -3057,16 +3093,17 @@ struct TabBarItem: View {
     var body: some View {
         VStack(spacing: 4) {
             Image(systemName: tab.icon)
-                .font(.system(size: 25, weight: .semibold))
+                .font(.system(size: 27, weight: .bold))
             Text(tab.title)
-                .font(.footnote.weight(.semibold))
+                .font(.subheadline.weight(.bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(focused || selected
-                         ? Theme.amber : Color.primary.opacity(0.92))
+        .foregroundStyle(selected && !focused ? .black
+                         : focused ? Theme.amber
+                         : Color.primary.opacity(0.92))
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
         .background {
             if focused {
                 Capsule()
@@ -3076,10 +3113,10 @@ struct TabBarItem: View {
                     .padding(.horizontal, 4)
             } else if selected {
                 Capsule()
-                    .fill(Theme.amber.opacity(0.16))
-                    .overlay(Capsule().strokeBorder(
-                        Theme.amber.opacity(0.45), lineWidth: 0.8))
-                    .padding(.horizontal, 6)
+                    .fill(Theme.amberGradient)
+                    .shadow(color: Theme.amber.opacity(0.45),
+                            radius: 8, y: 3)
+                    .padding(.horizontal, 4)
             }
         }
         #if os(tvOS)
