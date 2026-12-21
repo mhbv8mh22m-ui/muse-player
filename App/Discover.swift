@@ -20,6 +20,10 @@ struct DiscoverView: View {
     @AppStorage("discoverSort") private var sort = "hot"
     @State private var heroIndex = 0
     @State private var posterPage = 0
+    @State private var page = 1
+    @State private var loadingMore = false
+    @State private var hasMore = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Large-poster wall pages: 4 posters (2 x 2) per page,
     /// matching the web demo's paging poster wall.
@@ -45,12 +49,12 @@ struct DiscoverView: View {
     private var columns: [GridItem] {
         switch layout {
         case "grid2":
-            return [GridItem(.flexible(), spacing: 16),
-                    GridItem(.flexible(), spacing: 16)]
+            return [GridItem(.flexible(), spacing: 6),
+                    GridItem(.flexible(), spacing: 6)]
         case "grid4":
-            return Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+            return Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
         default:
-            return Array(repeating: GridItem(.flexible(), spacing: 14), count: 3)
+            return Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
         }
     }
 
@@ -92,14 +96,15 @@ struct DiscoverView: View {
                 .padding(.bottom, 8)
 
                 if loading {
-                    Spacer()
-                    ProgressView("加载中…").tint(Theme.amber)
-                    Spacer()
+                    ScrollView {
+                        PosterWallSkeleton(label: "海报加载中…")
+                            .padding(.top, 12)
+                    }
                 } else if let error {
                     EmptyHint(title: "加载失败", message: error)
                 } else {
                     ScrollView {
-                      VStack(spacing: 0) {
+                      LazyVStack(spacing: 0) {
                         if !sortedItems.isEmpty {
                             TabView(selection: $heroIndex) {
                                 ForEach(Array(sortedItems.prefix(8).enumerated()),
@@ -146,17 +151,17 @@ struct DiscoverView: View {
                             #endif
                             .frame(height: 420)
                         }
-                      }
                       if layout == "grid2" && !sortedItems.isEmpty {
                         pagedPosterWall
                       } else if layout == "list" {
-                        LazyVStack(spacing: 12) {
-                            ForEach(sortedItems) { item in
+                        LazyVStack(spacing: 8) {
+                            ForEach(Array(sortedItems.enumerated()),
+                                    id: \.element.id) { index, item in
                                 HStack(spacing: 12) {
                                     AsyncImage(url: URL(string: item.poster ?? "")) { image in
                                         image.resizable().scaledToFill()
                                     } placeholder: { Theme.amberGradient }
-                                    .frame(width: 56, height: 80)
+                                    .frame(width: 84, height: 120)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(item.title).font(.headline)
@@ -168,19 +173,31 @@ struct DiscoverView: View {
                                     }
                                     Spacer()
                                 }
-                                .padding(10)
+                                .padding(8)
                                 .glassCard()
+                                .posterReveal(seed: item.title)
+                                .onAppear { autoLoadIfNearEnd(index) }
                             }
                         }
-                        .padding()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
                       } else {
                         LazyVGrid(columns: columns,
-                                  spacing: 20) {
-                            ForEach(sortedItems) { item in
+                                  spacing: 6) {
+                            ForEach(Array(sortedItems.enumerated()),
+                                    id: \.element.id) { index, item in
                                 DiscoverCard(item: item)
+                                    .onAppear { autoLoadIfNearEnd(index) }
                             }
                         }
-                        .padding()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 6)
+                      }
+                      if loadingMore {
+                        PosterWallSkeleton(label: "海报加载中…",
+                                           compact: true)
+                            .padding(.bottom, 10)
+                      }
                       }
                     }
                 }
@@ -190,7 +207,26 @@ struct DiscoverView: View {
             .onChange(of: layout) { _, _ in posterPage = 0 }
             .onChange(of: source) { _, _ in posterPage = 0 }
             .onChange(of: sort) { _, _ in posterPage = 0 }
-            .onChange(of: items.count) { _, _ in posterPage = 0 }
+            .onChange(of: posterPage) { _, newPage in
+                // 翻到接近最后一页时自动续载下一批海报
+                if newPage >= posterPages.count - 2 {
+                    Task { await loadMore() }
+                }
+            }
+            .task {
+                // 头图自动轮播（轮播感），不用手动滑；
+                // 减少动态效果时不自动换。
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !reduceMotion, sortedItems.count > 1 else {
+                        continue
+                    }
+                    withAnimation(.easeInOut(duration: 0.55)) {
+                        heroIndex = (heroIndex + 1)
+                            % min(8, sortedItems.count)
+                    }
+                }
+            }
             .task(id: source) { await load() }
         }
     }
@@ -202,13 +238,13 @@ struct DiscoverView: View {
             TabView(selection: $posterPage) {
                 ForEach(Array(posterPages.enumerated()),
                         id: \.offset) { pageIndex, pageItems in
-                    LazyVGrid(columns: columns, spacing: 20) {
+                    LazyVGrid(columns: columns, spacing: 6) {
                         ForEach(pageItems) { item in
                             DiscoverCard(item: item)
                         }
                     }
-                    .padding(.horizontal)
-                    .padding(.top)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .top)
                     .tag(pageIndex)
@@ -219,7 +255,11 @@ struct DiscoverView: View {
             #else
             .tabViewStyle(.page(indexDisplayMode: .never))
             #endif
-            .frame(height: 470)
+            #if os(tvOS)
+            .frame(height: 780)
+            #else
+            .frame(height: 620)
+            #endif
 
             HStack(spacing: 14) {
                 Button {
@@ -267,26 +307,70 @@ struct DiscoverView: View {
         }
     }
 
+    /// 滚动接近墙底（最后几张海报出现）时自动续载。
+    private func autoLoadIfNearEnd(_ index: Int) {
+        if index >= sortedItems.count - 6 {
+            Task { await loadMore() }
+        }
+    }
+
     private func load() async {
         loading = true
         error = nil
+        page = 1
+        hasMore = true
         defer { loading = false }
         do {
-            items = source == "douban" ? try await doubanHot() : try await tmdbTrending()
+            let (fetched, more) = try await fetchPage(1)
+            items = fetched
+            hasMore = more
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    private func doubanHot() async throws -> [DiscoverItem] {
-        try await DiscoverFeed.doubanHot()
+    /// 自动续载下一批：去重追加，新海报浮现呈现；
+    /// 拉空/重复/失败即停，避免自动重试打转。
+    private func loadMore() async {
+        guard !loading, !loadingMore, hasMore, !items.isEmpty else {
+            return
+        }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let (fetched, more) = try await fetchPage(page + 1)
+            let known = Set(items.map(\.id))
+            let fresh = fetched.filter { !known.contains($0.id) }
+            if fresh.isEmpty {
+                hasMore = false
+            } else {
+                withAnimation(.easeInOut(duration: 0.4)) {
+                    items += fresh
+                }
+                page += 1
+                hasMore = more
+            }
+        } catch {
+            hasMore = false
+        }
     }
 
-    private func tmdbTrending() async throws -> [DiscoverItem] {
+    private func fetchPage(_ page: Int) async throws
+        -> (items: [DiscoverItem], hasMore: Bool) {
+        if source == "douban" {
+            let fetched = try await DiscoverFeed.doubanHot(
+                pageStart: (page - 1) * 30)
+            return (fetched, fetched.count >= 30)
+        }
+        return try await tmdbTrending(page: page)
+    }
+
+    private func tmdbTrending(page: Int) async throws
+        -> (items: [DiscoverItem], hasMore: Bool) {
         guard !tmdbKey.isEmpty else {
             throw PlayerError.message("先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。")
         }
-        let url = "https://api.themoviedb.org/3/trending/all/week?api_key=\(tmdbKey)&language=zh-CN"
+        let url = "https://api.themoviedb.org/3/trending/all/week?api_key=\(tmdbKey)&language=zh-CN&page=\(page)"
         let data = try await APIClient.fetchData(url)
         struct Response: Decodable {
             struct Result: Decodable {
@@ -307,8 +391,14 @@ struct DiscoverView: View {
                 }
             }
             var results: [Result]
+            var totalPages: Int?
+            enum CodingKeys: String, CodingKey {
+                case results
+                case totalPages = "total_pages"
+            }
         }
-        return try JSONDecoder().decode(Response.self, from: data).results.map {
+        let decoded = try JSONDecoder().decode(Response.self, from: data)
+        let mapped = decoded.results.map {
             DiscoverItem(
                 id: "\($0.id)",
                 title: $0.title ?? $0.name ?? "未命名",
@@ -318,14 +408,16 @@ struct DiscoverView: View {
                 overview: $0.overview
             )
         }
+        return (mapped, page < (decoded.totalPages ?? page))
     }
 }
 
 
 /// 豆瓣热门（免配置）：发现页与助手推荐共用同一份数据。
 enum DiscoverFeed {
-    static func doubanHot() async throws -> [DiscoverItem] {
-        let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=30&page_start=0"
+    static func doubanHot(pageStart: Int = 0, pageLimit: Int = 30)
+        async throws -> [DiscoverItem] {
+        let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=\(pageLimit)&page_start=\(pageStart)"
         let data = try await APIClient.fetchData(url)
         struct Response: Decodable {
             struct Subject: Decodable {
@@ -351,39 +443,42 @@ struct DiscoverCard: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                AsyncImage(url: URL(string: item.poster ?? "")) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Theme.amberGradient
-                }
-                .frame(height: 160)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(Theme.amber,
-                                  lineWidth: focused ? 3.5 : 0))
-                if let rating = item.rating {
-                    Text(rating)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(Theme.amber, in: Capsule())
-                        .foregroundStyle(.black)
-                        .padding(6)
-                }
+        ZStack(alignment: .bottomLeading) {
+            AsyncImage(url: URL(string: item.poster ?? "")) { image in
+                image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+            } placeholder: {
+                Theme.amberGradient
+                    .aspectRatio(2 / 3, contentMode: .fill)
             }
+            LinearGradient(colors: [.clear, .black.opacity(0.78)],
+                           startPoint: .center, endPoint: .bottom)
+                .allowsHitTesting(false)
+            // 大标题叠在海报上，只留主字
             Text(item.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(focused ? Theme.amber : .primary)
-                .lineLimit(1)
-            if let year = item.year {
-                Text(year).font(.footnote)
-                    .foregroundStyle(.secondary)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                .padding(10)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(Theme.amber,
+                          lineWidth: focused ? 3.5 : 0))
+        .overlay(alignment: .topTrailing) {
+            if let rating = item.rating {
+                Text(rating)
+                    .font(.caption.bold())
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Theme.amber, in: Capsule())
+                    .foregroundStyle(.black)
+                    .padding(6)
             }
         }
+        .posterReveal(seed: item.title)
         #if os(tvOS)
         .focusable()
-        .scaleEffect(focused ? 1.09 : 1)
+        .scaleEffect(focused ? 1.07 : 1)
         .shadow(color: focused ? Theme.amber.opacity(0.7) : .clear,
                 radius: focused ? 22 : 0, y: 8)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),

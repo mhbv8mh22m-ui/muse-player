@@ -244,12 +244,100 @@ private struct DropletRipple: View {
     }
 }
 
+/// 海报墙铺满：大图、少留白（iPhone 约两列大海报贴边排）。
 private var posterColumns: [GridItem] {
     #if os(tvOS)
-    [GridItem(.adaptive(minimum: 200), spacing: 32)]
+    [GridItem(.adaptive(minimum: 230), spacing: 18)]
     #else
-    [GridItem(.adaptive(minimum: 110), spacing: 16)]
+    [GridItem(.adaptive(minimum: 150), spacing: 6)]
     #endif
+}
+
+/// 海报浮现动画：新海报自动淡入上浮落位（错峰），不用手动触发；
+/// 尊重「减少动态效果」，开启时直接显示。
+struct PosterReveal: ViewModifier {
+    var delay: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 26)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.96)
+            .onAppear {
+                guard !reduceMotion, !shown else { shown = true; return }
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)
+                    .delay(delay)) { shown = true }
+            }
+    }
+}
+
+extension View {
+    /// 按片名错峰浮现，整墙海报依次落位。
+    func posterReveal(seed: String) -> some View {
+        modifier(PosterReveal(
+            delay: Double(abs(seed.hashValue) % 8) * 0.055))
+    }
+}
+
+/// 加载指示以海报浮现为主：海报骨架块错峰呼吸浮现 + 一行主字，
+/// 不是单独的加载菊花秀。compact 用于海报墙底部自动续载时。
+struct PosterWallSkeleton: View {
+    var label: String? = nil
+    var compact = false
+    var onDark = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if compact {
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { tile($0) }
+                }
+                .frame(height: 92)
+            } else {
+                LazyVGrid(columns: Array(
+                    repeating: GridItem(.flexible(), spacing: 6), count: 3),
+                    spacing: 6) {
+                    ForEach(0..<6, id: \.self) { tile($0) }
+                }
+            }
+            if let label {
+                Text(label)
+                    .font(.headline)
+                    .foregroundStyle(onDark ? .white : .primary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label ?? "加载中")
+        .onAppear { if !reduceMotion { pulse = true } }
+    }
+
+    private func tile(_ index: Int) -> some View {
+        RoundedRectangle(cornerRadius: 10)
+            .fill(LinearGradient(
+                colors: [Theme.amber.opacity(0.35),
+                         Theme.amberDeep.opacity(0.18),
+                         Color.black.opacity(onDark ? 0.35 : 0.06)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+            .aspectRatio(2 / 3, contentMode: .fit)
+            .overlay {
+                Image(systemName: "film")
+                    .font(.title3)
+                    .foregroundStyle(Theme.amber.opacity(0.7))
+            }
+            .opacity(pulse || reduceMotion ? 1 : 0.35)
+            .offset(y: pulse || reduceMotion ? 0 : 18)
+            .animation(reduceMotion ? nil
+                       : .easeInOut(duration: 0.7)
+                           .repeatForever(autoreverses: true)
+                           .delay(Double(index) * 0.12),
+                       value: pulse)
+    }
 }
 
 struct PosterCard: View {
@@ -259,87 +347,77 @@ struct PosterCard: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        ZStack(alignment: .bottomLeading) {
             AsyncImage(url: item.pic.flatMap(URL.init(string:))) { image in
                 image.resizable().aspectRatio(2 / 3, contentMode: .fill)
             } placeholder: {
                 ZStack {
-                    Color.secondary.opacity(0.15)
+                    LinearGradient(
+                        colors: [Theme.amber.opacity(0.45),
+                                 Theme.amberDeep.opacity(0.30)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: "film")
-                        .foregroundStyle(.secondary)
+                        .font(.largeTitle)
+                        .foregroundStyle(.white.opacity(0.85))
                 }
                 .aspectRatio(2 / 3, contentMode: .fill)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Theme.amber.opacity(0.7),
-                                     .white.opacity(0.15),
-                                     Theme.amberDeep.opacity(0.5)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: focused ? 3.5 : 1.2))
-            .overlay(alignment: .top) {
-                // Glass sheen across the top of the poster
-                LinearGradient(colors: [.white.opacity(0.28), .clear],
-                               startPoint: .top, endPoint: .center)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .allowsHitTesting(false)
-            }
-            .shadow(color: Theme.amber.opacity(0.28), radius: 14, y: 8)
-            .shadow(color: .black.opacity(0.16), radius: 10, y: 5)
-            .overlay(alignment: .topTrailing) {
-                if let score = item.score, !score.isEmpty, score != "0.0" {
-                    Text(score)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
-                        .foregroundStyle(Theme.amber)
-                        .padding(6)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [.clear, .black.opacity(0.55)],
-                               startPoint: .center, endPoint: .bottom)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .allowsHitTesting(false)
-            }
-            #if os(tvOS)
-            .scaleEffect(focused ? 1.09 : 1)
-            .shadow(color: focused ? Theme.amber.opacity(0.8) : .clear,
-                    radius: focused ? 26 : 0, y: 10)
-            .animation(.spring(response: 0.28, dampingFraction: 0.8),
-                       value: focused)
-            #endif
-            .scaleEffect(pressed ? 0.96 : 1)
-            .rotation3DEffect(.degrees(pressed ? -4 : 0),
-                              axis: (x: 1, y: 0, z: 0), perspective: 0.5)
-            .animation(.spring(response: 0.3), value: pressed)
-            .onLongPressGesture(minimumDuration: 0.01, pressing: { pressed = $0 }) {}
-            .overlay(alignment: .bottomLeading) {
-                if let remarks = item.remarks, !remarks.isEmpty {
-                    Text(remarks)
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Theme.amberGradient, in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(6)
-                }
-            }
-
+            // 底部渐变托住大标题，只留主字、不再有海报下方小字行
+            LinearGradient(colors: [.clear, .black.opacity(0.78)],
+                           startPoint: .center, endPoint: .bottom)
+                .allowsHitTesting(false)
             Text(item.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(focused ? Theme.amber : .primary)
-                .lineLimit(1)
-            Text(item.metaLine.isEmpty ? item.siteName : item.metaLine)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                .padding(10)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Theme.amber.opacity(0.7),
+                                 .white.opacity(0.15),
+                                 Theme.amberDeep.opacity(0.5)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: focused ? 3.5 : 1))
+        .overlay(alignment: .topTrailing) {
+            if let score = item.score, !score.isEmpty, score != "0.0" {
+                Text(score)
+                    .font(.caption.bold())
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
+                    .foregroundStyle(Theme.amber)
+                    .padding(6)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let remarks = item.remarks, !remarks.isEmpty {
+                Text(remarks)
+                    .font(.caption2.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Theme.amberGradient, in: Capsule())
+                    .foregroundStyle(.white)
+                    .padding(6)
+            }
+        }
+        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
+        #if os(tvOS)
+        .scaleEffect(focused ? 1.07 : 1)
+        .shadow(color: focused ? Theme.amber.opacity(0.8) : .clear,
+                radius: focused ? 24 : 0, y: 10)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8),
+                   value: focused)
+        #endif
+        .scaleEffect(pressed ? 0.97 : 1)
+        .animation(.spring(response: 0.3), value: pressed)
+        .onLongPressGesture(minimumDuration: 0.01, pressing: { pressed = $0 }) {}
+        .posterReveal(seed: item.title)
     }
 }
 
@@ -383,6 +461,10 @@ struct NowView: View {
     @State private var heroIndex = 0
     @State private var palette: PosterRGB?
     @State private var catalogCandidates: [VodItem] = []
+    @State private var catalogPage = 0
+    @State private var loadingMoreCatalog = false
+    @State private var catalogExhausted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 候选：收藏 + 历史优先，不够时补第一个源的首页片单。
     private var candidates: [VodItem] {
@@ -422,7 +504,7 @@ struct NowView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                LazyVStack(alignment: .leading, spacing: 24) {
                     heroSection
 
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
@@ -435,7 +517,7 @@ struct NowView: View {
                     if !store.history.isEmpty {
                         sectionTitle("继续观看")
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 16) {
+                            HStack(spacing: 8) {
                                 ForEach(store.history) { entry in
                                     NavigationLink {
                                         PlayerView(
@@ -451,7 +533,7 @@ struct NowView: View {
                                     } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             PosterCard(item: entry.item)
-                                                .frame(width: 130)
+                                                .frame(width: 164)
                                             Text(entry.episodeTitle)
                                                 .font(.footnote)
                                                 .foregroundStyle(.secondary)
@@ -470,13 +552,13 @@ struct NowView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal)
+                            .padding(.horizontal, 6)
                         }
                     }
 
                     if !store.favorites.isEmpty {
                         sectionTitle("我的收藏")
-                        LazyVGrid(columns: posterColumns, spacing: 20) {
+                        LazyVGrid(columns: posterColumns, spacing: 6) {
                             ForEach(store.favorites) { item in
                                 NavigationLink {
                                     DetailView(item: item)
@@ -486,7 +568,35 @@ struct NowView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal)
+                        .padding(.horizontal, 6)
+                    }
+
+                    // 海报墙：铺满屏幕，滚动接近底部自动续载下一批
+                    // 海报并浮现呈现，不用手动点加载。
+                    if !catalogCandidates.isEmpty || loadingMoreCatalog {
+                        sectionTitle("海报墙")
+                        LazyVGrid(columns: posterColumns, spacing: 6) {
+                            ForEach(Array(catalogCandidates.enumerated()),
+                                    id: \.element.id) { index, item in
+                                NavigationLink {
+                                    DetailView(item: item)
+                                } label: {
+                                    PosterCard(item: item)
+                                }
+                                .buttonStyle(.plain)
+                                .onAppear {
+                                    // 接近墙底（最后几张）自动续载
+                                    if index >= catalogCandidates.count - 6 {
+                                        Task { await loadMoreCatalog() }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        if loadingMoreCatalog {
+                            PosterWallSkeleton(
+                                label: "海报加载中…", compact: true)
+                        }
                     }
 
                     if !store.allSites.isEmpty {
@@ -516,10 +626,10 @@ struct NowView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal)
+                        .padding(.horizontal, 6)
                     }
                 }
-                .padding(.vertical)
+                .padding(.vertical, 8)
             }
             .background { ambienceBackground }
             .navigationTitle("现在观看")
@@ -528,11 +638,21 @@ struct NowView: View {
                     urlString: featured?.item.pic)
             }
             .task {
-                // 收藏/历史太少时，补源首页候选让今晚有得挑。
-                guard candidates.count < 3,
-                      let site = store.supportedSites.first else { return }
-                catalogCandidates = (try? await APIClient.catalog(
-                    site: site, categoryId: nil, page: 1)) ?? []
+                // 海报墙自动加载第一批（也补今晚候选），不用手动触发。
+                await loadMoreCatalog()
+            }
+            .task {
+                // 「今晚看这个」自动轮播：每 6 秒换一部，
+                // 减少动态效果时不自动换。
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(6))
+                    guard !reduceMotion, tonightPicks.count > 1 else {
+                        continue
+                    }
+                    withAnimation(.easeInOut(duration: 0.55)) {
+                        heroIndex += 1
+                    }
+                }
             }
         }
     }
@@ -586,7 +706,7 @@ struct NowView: View {
             }
             Spacer()
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 12)
         .padding(.top, 6)
     }
 
@@ -641,7 +761,7 @@ struct NowView: View {
         .overlay(RoundedRectangle(cornerRadius: 22)
             .strokeBorder(Color.black.opacity(0.06)))
         .shadow(color: .black.opacity(0.07), radius: 14, y: 6)
-        .padding(.horizontal)
+        .padding(.horizontal, 6)
     }
 
     @ViewBuilder
@@ -676,9 +796,7 @@ struct NowView: View {
                             .background(Theme.amberGradient, in: Capsule())
                             .padding(16)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 24))
-                    .overlay(RoundedRectangle(cornerRadius: 24)
-                        .strokeBorder(Color.black.opacity(0.06)))
+                    .clipped()
                     .shadow(color: ambience.color.opacity(0.35),
                             radius: 22, y: 10)
                     .animation(.easeInOut(duration: 0.5),
@@ -694,6 +812,7 @@ struct NowView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
+                    .padding(.horizontal, 12)
 
                     HStack(spacing: 12) {
                         NavigationLink {
@@ -739,8 +858,8 @@ struct NowView: View {
                             .buttonStyle(.droplet)
                         }
                     }
+                    .padding(.horizontal, 12)
                 }
-                .padding(.horizontal)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("今晚看这个")
@@ -766,6 +885,33 @@ struct NowView: View {
         }
     }
 
+    /// 海报墙自动续载：接近墙底时拉下一页源首页片单，
+    /// 去重后追加，海报以浮现动画呈现；拉空/重复/失败即停，
+    /// 避免自动重试打转。续播/收藏/历史不受影响。
+    private func loadMoreCatalog() async {
+        guard !loadingMoreCatalog, !catalogExhausted,
+              let site = store.supportedSites.first else { return }
+        loadingMoreCatalog = true
+        defer { loadingMoreCatalog = false }
+        let next = catalogPage + 1
+        do {
+            let fetched = try await APIClient.catalog(
+                site: site, categoryId: nil, page: next)
+            let known = Set(catalogCandidates.map(\.id))
+            let fresh = fetched.filter { !known.contains($0.id) }
+            if fresh.isEmpty {
+                catalogExhausted = true
+            } else {
+                withAnimation(.easeInOut(duration: 0.4)) {
+                    catalogCandidates += fresh
+                }
+                catalogPage = next
+            }
+        } catch {
+            catalogExhausted = true
+        }
+    }
+
     private func sectionTitle(_ text: String) -> some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 2)
@@ -773,7 +919,7 @@ struct NowView: View {
                 .frame(width: 4, height: 24)
             Text(text).font(.title3.bold())
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -833,6 +979,7 @@ struct CatalogView: View {
     @State private var items: [VodItem] = []
     @State private var page = 1
     @State private var loading = false
+    @State private var hasMore = true
     @State private var error: String?
 
     var body: some View {
@@ -852,27 +999,34 @@ struct CatalogView: View {
 
                 if let error {
                     EmptyHint(title: "加载失败", message: error)
-                } else if items.isEmpty && !loading {
+                } else if items.isEmpty && loading {
+                    PosterWallSkeleton(label: "海报加载中…")
+                } else if items.isEmpty {
                     EmptyHint(title: "这里还没有内容", message: "换个分类试试。")
                 } else {
-                    LazyVGrid(columns: posterColumns, spacing: 20) {
-                        ForEach(items) { item in
+                    LazyVGrid(columns: posterColumns, spacing: 6) {
+                        ForEach(Array(items.enumerated()),
+                                id: \.element.id) { index, item in
                             NavigationLink {
                                 DetailView(item: item)
                             } label: {
                                 PosterCard(item: item)
                             }
                             .buttonStyle(.plain)
+                            .onAppear {
+                                // 接近墙底自动续载，不用手动点
+                                if index >= items.count - 6, hasMore,
+                                   !loading {
+                                    Task { await load(page: page + 1) }
+                                }
+                            }
                         }
                     }
-                    .padding(.horizontal)
-
-                    Button(loading ? "加载中…" : "加载更多") {
-                        Task { await load(page: page + 1) }
+                    .padding(.horizontal, 6)
+                    if loading {
+                        PosterWallSkeleton(label: "海报加载中…",
+                                           compact: true)
                     }
-                    .disabled(loading)
-                    .frame(maxWidth: .infinity)
-                    .padding()
                 }
             }
             .padding(.vertical)
@@ -913,13 +1067,20 @@ struct CatalogView: View {
             )
             if newPage == 1 {
                 items = fetched
+                hasMore = !fetched.isEmpty
             } else {
                 let known = Set(items.map(\.id))
-                items += fetched.filter { !known.contains($0.id) }
+                let fresh = fetched.filter { !known.contains($0.id) }
+                items += fresh
+                hasMore = !fresh.isEmpty
             }
             page = newPage
         } catch {
-            self.error = error.localizedDescription
+            if newPage == 1 {
+                self.error = error.localizedDescription
+            } else {
+                hasMore = false
+            }
         }
         loading = false
     }
@@ -1040,7 +1201,7 @@ struct DetailView: View {
                 }
 
                 if loadingDetail {
-                    ProgressView("正在获取剧集…")
+                    PosterWallSkeleton(label: "正在获取剧集…", compact: true)
                 } else if item.episodeGroups.isEmpty {
                     EmptyHint(title: "没有可播放的剧集", message: "这个来源没有返回播放地址。")
                 } else {
@@ -1175,12 +1336,15 @@ struct SearchView: View {
                         .padding()
                     }
                 } else if searching && results.isEmpty {
-                    ProgressView("正在所有来源中搜索…")
+                    ScrollView {
+                        PosterWallSkeleton(label: "正在所有来源中搜索…")
+                            .padding(.top, 12)
+                    }
                 } else if searched && results.isEmpty {
                     EmptyHint(title: "没有找到", message: "换个关键词试试。")
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: posterColumns, spacing: 20) {
+                        LazyVGrid(columns: posterColumns, spacing: 6) {
                             ForEach(results) { item in
                                 NavigationLink {
                                     DetailView(item: item)
@@ -1190,7 +1354,8 @@ struct SearchView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
                     }
                 }
             }
@@ -1318,7 +1483,7 @@ struct FavoritesView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
                             if !store.favorites.isEmpty {
-                                LazyVGrid(columns: posterColumns, spacing: 20) {
+                                LazyVGrid(columns: posterColumns, spacing: 6) {
                                     ForEach(store.favorites) { item in
                                         NavigationLink {
                                             DetailView(item: item)
@@ -2733,7 +2898,8 @@ struct ResolvePlayView: View {
             } else if let error {
                 EmptyHint(title: "播放地址解析失败", message: error)
             } else {
-                ProgressView("正在解析播放地址…")
+                PosterWallSkeleton(label: "正在解析播放地址…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: episode.urlString) {
