@@ -21,6 +21,38 @@ final class MuseTests: XCTestCase {
         XCTAssertEqual(resolved.api, "https://example.com/sub/js/rule.js")
     }
 
+    func testMultiWarehouseDecode() throws {
+        // 多仓：urls 里是带名字的单仓链接，相对链接按多仓地址解析。
+        let json = """
+        {"urls":[
+          {"name":"仓库一","url":"https://example.com/a/tvbox.json"},
+          {"name":"仓库二","url":"./b.json"},
+          "https://example.com/c.json",
+          {"name":"空链接","url":""}
+        ]}
+        """
+        let config = try JSONDecoder().decode(TVBoxConfig.self, from: Data(json.utf8))
+        XCTAssertTrue(config.isMultiWarehouse)
+        XCTAssertFalse(config.isEmpty)
+        XCTAssertEqual(config.urls.count, 3)
+        XCTAssertEqual(config.urls[0].name, "仓库一")
+        let base = URL(string: "https://example.com/multi/all.json")
+        XCTAssertEqual(
+            config.urls[1].resolvedURLString(against: base),
+            "https://example.com/multi/b.json"
+        )
+        XCTAssertEqual(config.urls[2].url, "https://example.com/c.json")
+
+        // 单仓没有 urls；空配置应被识别出来而不是静默导入 0 个源。
+        let single = try JSONDecoder().decode(
+            TVBoxConfig.self,
+            from: Data(#"{"sites":[{"key":"a","name":"源","type":1,"api":"https://example.com/api"}]}"#.utf8)
+        )
+        XCTAssertFalse(single.isMultiWarehouse)
+        let empty = try JSONDecoder().decode(TVBoxConfig.self, from: Data("{}".utf8))
+        XCTAssertTrue(empty.isEmpty)
+    }
+
     func testEpisodeGroups() {
         var item = VodItem(siteKey: "a", siteName: "源", vodId: "1", title: "测试")
         item.playFrom = "线路1$$$线路2"
