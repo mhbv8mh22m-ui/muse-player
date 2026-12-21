@@ -9,9 +9,14 @@ struct VLCPlayerView: UIViewRepresentable {
     let urlString: String
     var headers: [String: String] = [:]
     var rate: Double = 1.0
+    /// 音频首选语言（设置页）：VLC 按此自动选音轨。
+    var preferredAudioLanguage: String = "default"
     var onEnded: (() -> Void)?
 
-    func makeCoordinator() -> Coordinator { Coordinator(onEnded: onEnded) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onEnded: onEnded,
+                    preferredAudioLanguage: preferredAudioLanguage)
+    }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -24,6 +29,9 @@ struct VLCPlayerView: UIViewRepresentable {
                 for (key, value) in headers {
                     media.addOption(":http-\(key.lowercased())=\(value)")
                 }
+                if let codes = vlcAudioLanguageCodes {
+                    media.addOption(":audio-language=\(codes)")
+                }
                 player.media = media
             }
         }
@@ -35,6 +43,19 @@ struct VLCPlayerView: UIViewRepresentable {
 
     func updateUIView(_ view: UIView, context: Context) {
         context.coordinator.player?.rate = Float(rate)
+        context.coordinator.selectPreferredAudioTrackIfNeeded()
+    }
+
+    /// libvlc 偏好音轨语言代码（逗号分隔，按优先级）。
+    private var vlcAudioLanguageCodes: String? {
+        switch preferredAudioLanguage {
+        case "zh": return "chi,zho,zh,cmn"
+        case "yue": return "yue,chi"
+        case "en": return "eng,en"
+        case "ja": return "jpn,ja"
+        case "ko": return "kor,ko"
+        default: return nil
+        }
     }
 
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
@@ -45,12 +66,44 @@ struct VLCPlayerView: UIViewRepresentable {
     final class Coordinator: NSObject, VLCMediaPlayerDelegate {
         var player: VLCMediaPlayer?
         let onEnded: (() -> Void)?
-        init(onEnded: (() -> Void)?) { self.onEnded = onEnded }
+        let preferredAudioLanguage: String
+        private var didSelectPreferredAudio = false
+
+        init(onEnded: (() -> Void)?, preferredAudioLanguage: String) {
+            self.onEnded = onEnded
+            self.preferredAudioLanguage = preferredAudioLanguage
+        }
 
         func mediaPlayerStateChanged(_ aNotification: Notification) {
             if player?.state == .stopped {
                 onEnded?()
             }
+            selectPreferredAudioTrackIfNeeded()
+        }
+
+        /// 音轨加载出来后，按首选语言关键词选一次；
+        /// 媒体选项已带语言偏好，这里是名称匹配的兜底。
+        func selectPreferredAudioTrackIfNeeded() {
+            guard !didSelectPreferredAudio,
+                  preferredAudioLanguage != "default",
+                  let player else { return }
+            let names = (player.audioTrackNames as? [String]) ?? []
+            let indexes = (player.audioTrackIndexes as? [NSNumber]) ?? []
+            guard names.count > 1, names.count == indexes.count else {
+                return
+            }
+            let keywords = AVPlaybackPreferences.audioNameKeywords(
+                for: preferredAudioLanguage)
+            guard let match = names.firstIndex(where: { name in
+                keywords.contains {
+                    name.localizedCaseInsensitiveContains($0)
+                }
+            }) else {
+                didSelectPreferredAudio = true
+                return
+            }
+            player.currentAudioTrackIndex = indexes[match].int32Value
+            didSelectPreferredAudio = true
         }
     }
 }
@@ -60,6 +113,7 @@ struct VLCPlayerView: View {
     let urlString: String
     var headers: [String: String] = [:]
     var rate: Double = 1.0
+    var preferredAudioLanguage: String = "default"
     var onEnded: (() -> Void)?
     var body: some View {
         EmptyHint(title: "此格式暂不支持",
