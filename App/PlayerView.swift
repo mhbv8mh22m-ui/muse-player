@@ -28,7 +28,8 @@ struct PlayerView: View {
     @State private var danmakuURL = ""
     @State private var showDanmakuPrompt = false
     @AppStorage("companionMode") private var companion = true
-    @State private var companionLine = ""
+    @State private var companionSway = false
+    @State private var durationSeconds: Double = 0
     @State private var isPlaying = true
     @State private var showCompanionChat = false
     /// Transient "快进 10 秒" hint (tvOS remote / iOS double-tap).
@@ -85,6 +86,7 @@ struct PlayerView: View {
         #if os(iOS) || os(tvOS)
         VLCPlayerView(urlString: urlString, headers: headers,
                       rate: rate, onEnded: onEnded)
+        .overlay(alignment: .bottomTrailing) { companionOverlay }
         #else
         EmptyHint(title: "此格式需要 VLC 内核",
                   message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
@@ -132,33 +134,99 @@ struct PlayerView: View {
         #endif
     }
 
+    /// Companion emotion follows playback progress. Only Muse himself
+    /// is on screen: no status card, no text bubble (2026-12-21).
+    private var companionEmotion: String {
+        if !isPlaying { return "waiting" }
+        guard durationSeconds > 0 else { return "excited" }
+        let progress = nowSeconds / durationSeconds
+        switch progress {
+        case ..<0.10: return "excited"
+        case ..<0.45: return "happy"
+        case ..<0.70: return "tense"
+        case ..<0.90: return "moved"
+        default: return "reluctant"
+        }
+    }
+
+    private var companionMood: String {
+        switch companionEmotion {
+        case "excited", "happy": return "avatar-playing"
+        case "tense": return "avatar-working"
+        case "reluctant": return "avatar-making"
+        default: return "avatar"
+        }
+    }
+
+    private var companionGlow: Color {
+        switch companionEmotion {
+        case "excited": return Theme.amber
+        case "happy": return .pink
+        case "tense": return .purple
+        case "moved": return .cyan
+        case "reluctant": return .orange
+        default: return Theme.amber.opacity(0.6)
+        }
+    }
+
+    private var companionTilt: Double {
+        switch companionEmotion {
+        case "excited": return 7
+        case "happy": return 5
+        case "tense": return 2.5
+        case "moved": return 3
+        case "reluctant": return 4
+        default: return 2
+        }
+    }
+
     @ViewBuilder
     private var companionOverlay: some View {
         if companion {
-            HStack(alignment: .bottom, spacing: 8) {
-                if !companionLine.isEmpty {
-                    Text(companionLine)
-                        .font(.caption)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.ultraThinMaterial,
-                                    in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(Theme.amber.opacity(0.4)))
-                        .transition(.opacity)
-                }
+            ZStack(alignment: .topTrailing) {
                 Button {
                     showCompanionChat = true
                 } label: {
-                    AvatarVideoView(fixedMood: isPlaying
-                                    ? "avatar-playing" : "avatar")
-                        .frame(width: 44, height: 44)
+                    AvatarVideoView(fixedMood: companionMood)
+                        .frame(width: 52, height: 52)
                         .clipShape(Circle())
                         .overlay(Circle().strokeBorder(
-                            Theme.amber.opacity(0.6), lineWidth: 1.5))
+                            companionGlow.opacity(0.85), lineWidth: 2))
+                        .shadow(color: companionGlow.opacity(0.75),
+                                radius: 14)
+                        .rotationEffect(.degrees(companionSway
+                                                 ? companionTilt
+                                                 : -companionTilt))
+                        .offset(y: companionSway ? -3 : 3)
+                        .scaleEffect(companionEmotion == "tense"
+                                     ? 1.08 : 1.0)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Muse 陪看，点开聊天")
+
+                Button {
+                    withAnimation { companion = false }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(.black.opacity(0.65), in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white.opacity(0.5)))
+                }
+                .buttonStyle(.plain)
+                .offset(x: 6, y: -6)
+                .accessibilityLabel("退出陪看")
             }
-            .padding(12)
+            .padding(14)
+            .transition(.scale.combined(with: .opacity))
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.4)
+                    .repeatForever(autoreverses: true)) {
+                    companionSway = true
+                }
+            }
         }
     }
 
@@ -216,6 +284,16 @@ struct PlayerView: View {
 
     @ToolbarContentBuilder
     private var playerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                withAnimation { companion.toggle() }
+            } label: {
+                Label(companion ? "退出陪看" : "陪看",
+                      systemImage: companion
+                          ? "person.crop.circle.badge.xmark"
+                          : "person.crop.circle")
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { value in
@@ -286,15 +364,6 @@ struct PlayerView: View {
         NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { _ in
-            Task { @MainActor in
-                let rec = store.favorites.first { $0.title != vodItem?.title }
-                    ?? store.history.first { $0.item.title != vodItem?.title }?.item
-                withAnimation {
-                    companionLine = rec.map {
-                        "这一集看完了，好看吗？下一部试试「\($0.title)」"
-                    } ?? "这一集看完了，好看吗？"
-                }
-            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { onEnded?() }
         }
 
@@ -305,27 +374,18 @@ struct PlayerView: View {
         ) { time in
             Task { @MainActor in
                 nowSeconds = time.seconds
+                if let duration = player?.currentItem?.duration.seconds,
+                   duration.isFinite, duration > 0 {
+                    durationSeconds = duration
+                }
                 if skipOutro > 0, !outroTriggered, episode != nil,
                    let duration = player?.currentItem?.duration.seconds,
                    duration.isFinite, duration > skipOutro + 60,
                    time.seconds >= duration - skipOutro {
                     outroTriggered = true
-                    withAnimation { companionLine = "片尾到了，马上连播下一集" }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         onEnded?()
                     }
-                }
-                if companion {
-                    let hour = Calendar.current.component(.hour, from: Date())
-                    let late = hour >= 23 || hour < 5
-                    let lines = late
-                        ? ["", "这么晚还在追剧呀", "", "看完这集早点睡哦",
-                           "", "我陪你，困了就眯一会儿", "", "夜深了，声音小一点"]
-                        : ["", "这段不错", "", "我陪你一起看",
-                           "", "前方高能预警", "", "看得我都入迷了",
-                           "", "这个镜头拍得真好", "", "你猜接下来会怎样"]
-                    let slot = Int(time.seconds / 40) % lines.count
-                    withAnimation { companionLine = lines[slot] }
                 }
                 if !cues.isEmpty {
                     currentCue = cues.first {
