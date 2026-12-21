@@ -59,9 +59,9 @@ struct VLCPlayerView: UIViewRepresentable {
             coordinator.player?.rate = Float(rate)
         case .seek(let seconds):
             if seconds >= 0 {
-                coordinator.player?.jumpForward(Int32(seconds))
+                coordinator.player?.jumpForward(seconds)
             } else {
-                coordinator.player?.jumpBackward(Int32(-seconds))
+                coordinator.player?.jumpBackward(-seconds)
             }
         case .rate(let value):
             coordinator.player?.rate = Float(value)

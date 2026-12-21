@@ -132,10 +132,10 @@ struct PlayerView: View {
             VLCPlayerView(
                 urlString: urlString, headers: headers,
                 rate: rate,
-                command: commandCenter.last,
                 preferredAudioLanguage:
                     AVPlaybackPreferences.preferredAudioLanguage,
-                onEnded: onEnded)
+                onEnded: onEnded,
+                command: commandCenter.last)
         .overlay(alignment: .bottomTrailing) { companionOverlay }
         #else
         EmptyHint(title: "此格式需要 VLC 内核",
