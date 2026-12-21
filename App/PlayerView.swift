@@ -34,6 +34,11 @@ struct PlayerView: View {
     @State private var showCompanionChat = false
     /// Transient "快进 10 秒" hint (tvOS remote / iOS double-tap).
     @State private var seekHint = ""
+    @State private var showSubtitleSearch = false
+    /// 音轨（AVPlayer audible media selection group）。
+    @State private var audioGroup: AVMediaSelectionGroup?
+    @State private var audioOptions: [AVMediaSelectionOption] = []
+    @State private var selectedAudioName = ""
 
     private var useVLC: Bool {
         if kernel == "vlc" { return true }
@@ -57,6 +62,11 @@ struct PlayerView: View {
                 TextField("字幕地址（.srt / .vtt）", text: $subtitleURL)
                 Button("加载") { Task { await loadSubtitles() } }
                 Button("取消", role: .cancel) {}
+            }
+            .sheet(isPresented: $showSubtitleSearch) {
+                SubtitleSearchView(initialQuery: title) { picked in
+                    cues = picked
+                }
             }
             .sheet(isPresented: $showCompanionChat) {
                 AIChatView()
@@ -313,8 +323,50 @@ struct PlayerView: View {
             }
         }
         ToolbarItem(placement: .primaryAction) {
-            Button { showSubtitlePrompt = true } label: {
-                Image(systemName: "captions.bubble")
+            Menu {
+                Button { showSubtitlePrompt = true } label: {
+                    Label("填字幕地址", systemImage: "link")
+                }
+                Button { showSubtitleSearch = true } label: {
+                    Label("在线搜索字幕", systemImage: "magnifyingglass")
+                }
+                if !cues.isEmpty {
+                    Button(role: .destructive) {
+                        cues = []
+                        currentCue = ""
+                    } label: {
+                        Label("关闭字幕", systemImage: "captions.bubble")
+                    }
+                }
+            } label: {
+                Image(systemName: cues.isEmpty
+                      ? "captions.bubble" : "captions.bubble.fill")
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                if useVLC {
+                    Text("VLC 内核暂不支持切换音轨")
+                } else if audioOptions.count < 2 {
+                    Text(audioOptions.isEmpty
+                         ? "这个视频没有可切换的音轨"
+                         : "只有一条音轨：\(selectedAudioName)")
+                } else {
+                    ForEach(audioOptions, id: \.displayName) { option in
+                        Button {
+                            selectAudio(option)
+                        } label: {
+                            if option.displayName == selectedAudioName {
+                                Label(option.displayName,
+                                      systemImage: "checkmark")
+                            } else {
+                                Text(option.displayName)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "waveform")
             }
         }
         ToolbarItem(placement: .primaryAction) {
@@ -347,6 +399,16 @@ struct PlayerView: View {
                 "AVURLAssetHTTPHeaderFieldsKey": headers
             ])
         let item = AVPlayerItem(asset: asset)
+        Task { @MainActor in
+            if let group = try? await asset.loadMediaSelectionGroup(
+                for: .audible) {
+                audioGroup = group
+                audioOptions = group.options
+                selectedAudioName = item.currentMediaSelection
+                    .selectedMediaOption(in: group)?.displayName
+                    ?? group.defaultOption?.displayName ?? ""
+            }
+        }
         let avPlayer = AVPlayer(playerItem: item)
         avPlayer.allowsExternalPlayback = true // AirPlay
         player = avPlayer
@@ -361,6 +423,25 @@ struct PlayerView: View {
         }
         avPlayer.play()
         avPlayer.rate = Float(rate)
+        // 手机遥控：接收端指令作用到这个播放器（见 RemoteControl.swift）。
+        RemoteReceiver.shared.handler = { [weak avPlayer] command in
+            guard let avPlayer else { return false }
+            switch command {
+            case .play:
+                avPlayer.play()
+            case .pause:
+                avPlayer.pause()
+            case .toggle:
+                if avPlayer.rate > 0 { avPlayer.pause() } else { avPlayer.play() }
+            case .seek(let seconds):
+                let target = max(0, avPlayer.currentTime().seconds + seconds)
+                avPlayer.seek(to: CMTime(seconds: target,
+                                         preferredTimescale: 600))
+            case .volume(let value):
+                avPlayer.volume = Float(value)
+            }
+            return true
+        }
         NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { _ in
@@ -431,7 +512,14 @@ struct PlayerView: View {
         cues = SubtitleParser.parse(text)
     }
 
+    private func selectAudio(_ option: AVMediaSelectionOption) {
+        guard let audioGroup, let item = player?.currentItem else { return }
+        item.select(option, in: audioGroup)
+        selectedAudioName = option.displayName
+    }
+
     private func stop() {
+        RemoteReceiver.shared.handler = nil
         if let timeObserver {
             player?.removeTimeObserver(timeObserver)
         }
