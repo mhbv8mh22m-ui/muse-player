@@ -39,23 +39,69 @@ final class Store: ObservableObject {
 
     // MARK: Import
 
-    /// On failure the previous copy is kept untouched.
-    func importSubscription(urlString: String) async throws {
-        let trimmed = urlString.trimmingCharacters(in: .whitespaces)
-        let config = try await APIClient.fetchConfig(trimmed)
-        let base = URL(string: trimmed)
-        let host = base?.host ?? "订阅"
-        let record = SubscriptionRecord(
-            name: host, urlString: trimmed,
-            sites: config.sites.map { $0.resolved(against: base) },
-            lives: config.lives,
-            spider: config.spider
+    /// Import a single-warehouse （单仓） or multi-warehouse （多仓）
+    /// subscription. A multi-warehouse config lists named links to
+    /// single-warehouse configs; each reachable warehouse becomes its
+    /// own subscription record, so the user can use or delete them
+    /// individually. Warehouses that fail to load are skipped as long
+    /// as at least one succeeds. Returns how many warehouses were
+    /// imported (1 for a plain single-warehouse config).
+    /// On failure the previous copies are kept untouched.
+    @discardableResult
+    func importSubscription(urlString: String) async throws -> Int {
+        var visited = Set<String>()
+        let records = try await fetchSubscriptionRecords(
+            urlString: urlString, name: nil, depth: 0, visited: &visited
         )
-        if let index = subscriptions.firstIndex(where: { $0.urlString == trimmed }) {
-            subscriptions[index] = record
-        } else {
-            subscriptions.append(record)
+        guard !records.isEmpty else { throw PlayerError.emptyResponse }
+        for record in records {
+            if let index = subscriptions.firstIndex(
+                where: { $0.urlString == record.urlString }
+            ) {
+                subscriptions[index] = record
+            } else {
+                subscriptions.append(record)
+            }
         }
+        return records.count
+    }
+
+    private func fetchSubscriptionRecords(
+        urlString: String, name: String?, depth: Int,
+        visited: inout Set<String>
+    ) async throws -> [SubscriptionRecord] {
+        let trimmed = urlString.trimmingCharacters(in: .whitespaces)
+        guard visited.insert(trimmed).inserted else { return [] }
+        let config = try await APIClient.fetchConfig(trimmed)
+        guard !config.isEmpty else { throw PlayerError.emptyResponse }
+        let base = URL(string: trimmed)
+
+        var records: [SubscriptionRecord] = []
+        // A config may carry its own sites and also list warehouses.
+        if !config.sites.isEmpty || !config.lives.isEmpty {
+            let fallback = base?.host ?? "订阅"
+            records.append(SubscriptionRecord(
+                name: (name?.isEmpty == false) ? name! : fallback,
+                urlString: trimmed,
+                sites: config.sites.map { $0.resolved(against: base) },
+                lives: config.lives,
+                spider: config.spider
+            ))
+        }
+        if config.isMultiWarehouse, depth < 2 {
+            for entry in config.urls {
+                let warehouseURL = entry.resolvedURLString(against: base)
+                // One dead warehouse must not sink the whole import.
+                if let nested = try? await fetchSubscriptionRecords(
+                    urlString: warehouseURL,
+                    name: entry.name.isEmpty ? nil : entry.name,
+                    depth: depth + 1, visited: &visited
+                ) {
+                    records.append(contentsOf: nested)
+                }
+            }
+        }
+        return records
     }
 
     func importPlaylist(urlString: String, name: String) async throws {
