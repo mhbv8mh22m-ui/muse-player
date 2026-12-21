@@ -10,10 +10,21 @@ import AppKit
 /// sting as the slogan text appears (no voice-over). Plays at 1x,
 /// then the app fades to the main interface. Tap to skip.
 struct SplashView: View {
+    /// Apple TV / Mac get the 1920x1080 full-screen cut (blur-extended
+    /// sides, no black bars); iPhone/iPad keep the square cut.
+    static var splashURL: URL? {
+        #if os(tvOS) || os(macOS)
+        if let tv = Bundle.main.url(forResource: "splash-tv", withExtension: "mp4") {
+            return tv
+        }
+        #endif
+        return Bundle.main.url(forResource: "splash", withExtension: "mp4")
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let url = Bundle.main.url(forResource: "splash", withExtension: "mp4") {
+            if let url = Self.splashURL {
                 SplashVideo(url: url)
                     .ignoresSafeArea()
             } else {

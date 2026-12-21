@@ -32,7 +32,8 @@ for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/App Icon - Small
     subprocess.run(['sips','-z','240','400',layer,'--out',layer],check=True,capture_output=True)
 print('assets restored')
 PYEOF
-ls assets/splash-*.b64 | sort -V | xargs cat | base64 -d > App/splash.mp4
+ls assets/splash-[0-9]*.b64 | sort -V | xargs cat | base64 -d > App/splash.mp4
+ls assets/splash-tv-*.b64 | sort -V | xargs cat | base64 -d > App/splash-tv.mp4
 brew install xcodegen >/dev/null 2>&1 || true
 # Inject team id and a unique build number (TestFlight rejects duplicate builds)
 sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.yml
