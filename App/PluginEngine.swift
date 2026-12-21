@@ -106,6 +106,15 @@ enum PluginEngine {
         sessionOrder.removeAll { $0 == key }
     }
 
+    /// Drop in-memory spider sessions and fetched scripts (Settings → 清除缓存).
+    static func clearCaches() {
+        cacheLock.lock()
+        sessions.removeAll()
+        sessionOrder.removeAll()
+        scriptCache.removeAll()
+        cacheLock.unlock()
+    }
+
     static func fetchScript(_ urlString: String) async throws -> String {
         cacheLock.lock()
         let cached = scriptCache[urlString]
