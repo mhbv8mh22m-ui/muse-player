@@ -109,7 +109,7 @@ struct AIChatView: View {
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .background(.ultraThinMaterial, in: Capsule())
                             .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.4)))
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                         }
                     }
                     .padding(.horizontal)
@@ -133,7 +133,7 @@ struct AIChatView: View {
                             .font(.title2)
                             .foregroundStyle(voice.listening ? .red : Theme.amber)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                     Button {
                         Task { await send() }
                     } label: {
@@ -141,7 +141,7 @@ struct AIChatView: View {
                             .font(.title2)
                             .foregroundStyle(Theme.amber)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                     .disabled(sending || input.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 .padding()
