@@ -1495,10 +1495,14 @@ struct SettingsView: View {
                 Image(systemName: icon).foregroundStyle(Theme.amber)
                     .frame(width: 26)
                 Text(title).fontWeight(.semibold)
-                Spacer()
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .layoutPriority(1)
+                Spacer(minLength: 6)
                 if let detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 Image(systemName: "chevron.right")
                     .font(.caption.bold()).foregroundStyle(.secondary)
@@ -1548,6 +1552,7 @@ struct SettingsView: View {
                             .foregroundStyle(Theme.amber)
                         VStack(alignment: .leading) {
                             Text(subscription.name)
+                                .lineLimit(1).truncationMode(.tail)
                             Text("\(subscription.sites.count) 个来源 · \(subscription.urlString)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -1586,6 +1591,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.amber)
                     VStack(alignment: .leading) {
                         Text(playlist.name)
+                            .lineLimit(1).truncationMode(.tail)
                         Text("\(playlist.channels.count) 个频道")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1688,6 +1694,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.amber)
                     VStack(alignment: .leading) {
                         Text(drive.name)
+                            .lineLimit(1).truncationMode(.tail)
                         Text(drive.kind.isQRLogin ? "\(drive.kind.rawValue) · 扫码登录"
                                                   : drive.kind.rawValue)
                             .font(.caption).foregroundStyle(.secondary)
