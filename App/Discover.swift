@@ -66,7 +66,7 @@ struct DiscoverView: View {
                                         ? Theme.amber : Color.white.opacity(0.1),
                                         in: Capsule())
                             .foregroundStyle(layout == value ? .black : .primary)
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                     }
                     Spacer()
                     Menu {
