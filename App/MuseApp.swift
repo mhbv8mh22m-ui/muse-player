@@ -30,11 +30,11 @@ struct MuseApp: App {
     /// tab labels are a size larger) instead of hiding under it.
     private var bottomBarClearance: CGFloat {
         // 底栏已缩小（图标 20 + 11pt 标签），实际高约 58；
-        // 76 留足不藏最后一行。tvOS 焦点放大后更高，多留一点。
+        // 68 留足不藏最后一行又不浪费屏。tvOS 焦点放大后更高，多留一点。
         #if os(tvOS)
         return 110
         #else
-        return tabBarHidden ? 24 : 76
+        return tabBarHidden ? 14 : 68
         #endif
     }
 
