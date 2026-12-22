@@ -374,7 +374,9 @@ for scheme_dest in $SCHEME_LIST; do
       [ -f "$xcent" ] && echo "$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
     done
   fi
-  if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE_NAME="Muse One tvOS App Store"; ALTOOL_TYPE=tvos; else APP_PROFILE_NAME="Muse One iOS App Store"; ALTOOL_TYPE=ios; fi
+  # altool platform enum is appletvos, NOT tvos (invalid -t value made
+  # tvOS uploads fail to land while the run still went green pre-guard).
+  if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE_NAME="Muse One tvOS App Store"; ALTOOL_TYPE=appletvos; else APP_PROFILE_NAME="Muse One iOS App Store"; ALTOOL_TYPE=ios; fi
   # Export to a local IPA first (not destination=upload) so we can verify
   # the actual signer + beta-reports-active entitlement before uploading.
   # A build without beta-reports-active processes VALID and shows in
@@ -465,6 +467,9 @@ PLIST
   echo "::warning::$scheme cloud-signed export failed; falling back to manual signing"
   grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::warning::$scheme cloud export: $line"; done
   setup_manual_signing
+  # Widget profile only exists/is needed for iOS; referencing it in a
+  # tvOS-only manual export points at a profile that was never created.
+  if [ "$scheme" = "Muse-tvOS" ]; then WIDGET_PROFILE_ENTRY=""; else WIDGET_PROFILE_ENTRY="<key>com.liujie.muse.player.widget</key><string>Muse One Widget App Store</string>"; fi
   cat > /tmp/exportOptions-manual.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -476,7 +481,7 @@ PLIST
 <key>signingCertificate</key><string>$IDENTITY_HASH</string>
 <key>provisioningProfiles</key><dict>
 <key>com.liujie.muse.player</key><string>$APP_PROFILE_NAME</string>
-<key>com.liujie.muse.player.widget</key><string>Muse One Widget App Store</string>
+$WIDGET_PROFILE_ENTRY
 </dict>
 <key>uploadSymbols</key><false/>
 <key>stripSwiftSymbols</key><true/>
