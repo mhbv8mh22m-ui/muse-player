@@ -419,6 +419,34 @@ for scheme_dest in $SCHEME_LIST; do
       [ -f "$xcent" ] && echo "$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
     done
   fi
+  # Nested-code signing (run #22: altool validate rejected the tvOS IPA,
+  # "Frameworks/nettle.framework/nettle is not properly signed").
+  # The archive above is unsigned (CODE_SIGNING_ALLOWED=NO, avoids the
+  # tvOS no-devices provisioning failure), and exportArchive cloud-signs
+  # the app/appex but does NOT sign embedded frameworks that were
+  # unsigned in the archive (MPVKit's nettle/hogweed/... ship unsigned),
+  # so they reached the IPA unsigned. Ad-hoc re-sign every nested
+  # framework/dylib in the archived app (deepest first, no entitlements
+  # for frameworks) so export re-signs them with the distribution
+  # identity like it does for a normally signed archive. inspect_ipa
+  # below hard-fails if any nested code is still ad-hoc/unsigned in
+  # the exported IPA, so this can never silently regress to #22.
+  if [ -n "$APP_PATH" ] && [ -d "$APP_PATH/Frameworks" ]; then
+    NESTED_COUNT=0
+    while IFS= read -r -d '' nested; do
+      codesign --force --sign - --timestamp=none \
+        --preserve-metadata=identifier,flags "$nested" 2>/dev/null \
+        || codesign --force --sign - --timestamp=none "$nested" \
+        || { echo "::error::$scheme ad-hoc re-sign failed: $nested"; exit 65; }
+      codesign --verify --strict "$nested" 2>/dev/null \
+        || { echo "::error::$scheme ad-hoc re-sign verify failed: $nested"; exit 65; }
+      NESTED_COUNT=$((NESTED_COUNT+1))
+    done < <(find "$APP_PATH/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0)
+    echo "::notice::$scheme ad-hoc re-signed $NESTED_COUNT nested framework(s)/dylib(s) in archive (export must re-sign distribution)"
+    if [ -d "$APP_PATH/Frameworks/nettle.framework" ]; then
+      echo "$scheme nettle archive signature: $(codesign -dvvv "$APP_PATH/Frameworks/nettle.framework" 2>&1 | grep -E '^(Signature|Authority)=' | tr '\n' ' ')"
+    fi
+  fi
   # altool platform enum is appletvos, NOT tvos (invalid -t value made
   # tvOS uploads fail to land while the run still went green pre-guard).
   if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE_NAME="Muse One tvOS App Store"; ALTOOL_TYPE=appletvos; else APP_PROFILE_NAME="Muse One iOS App Store"; ALTOOL_TYPE=ios; fi
@@ -474,6 +502,27 @@ for scheme_dest in $SCHEME_LIST; do
     if [ "$BETA" != "true" ]; then
       echo "::error::$scheme $2 IPA beta-reports-active=$BETA (expected true); refusing to upload an uninstallable build"
       return 1
+    fi
+    # Nested code must carry the distribution signature in the IPA
+    # (run #22: nettle.framework unsigned -> validate 90035-style
+    # rejection). Ad-hoc archive re-signing above only helps if export
+    # replaced it; verify every framework/dylib/appex here and refuse
+    # to upload otherwise, naming the offenders.
+    if [ -n "$APPDIR" ]; then
+      BAD_NESTED=""; NESTED_TOTAL=0
+      while IFS= read -r -d '' nested; do
+        NESTED_TOTAL=$((NESTED_TOTAL+1))
+        NESTED_AUTH=$(codesign -dvvv "$nested" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
+        case "$NESTED_AUTH" in
+          *"Apple Distribution"*) ;;
+          *) BAD_NESTED="$BAD_NESTED ${nested##*/}:[${NESTED_AUTH:-unsigned/adhoc}]" ;;
+        esac
+      done < <(find "$APPDIR" -depth \( -path '*/Frameworks/*.framework' -o -path '*/Frameworks/*.dylib' -o -name '*.appex' \) -print0 2>/dev/null)
+      echo "::notice::$scheme nested code distribution-signed: $((NESTED_TOTAL)) checked, bad=[${BAD_NESTED:-none}]"
+      if [ -n "$BAD_NESTED" ]; then
+        echo "::error::$scheme $2 IPA nested code not distribution-signed:$BAD_NESTED; refusing to upload (export did not re-sign ad-hoc archive frameworks)"
+        return 1
+      fi
     fi
     echo "$IPA" > /tmp/current-ipa-path
   }
