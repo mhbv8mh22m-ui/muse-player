@@ -40,6 +40,8 @@ targets:
       path: Generated/Muse-iOS-Info.plist
       properties:
         CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -88,6 +90,8 @@ targets:
       path: Generated/Muse-macOS-Info.plist
       properties:
         CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -111,6 +115,8 @@ targets:
       path: Generated/Muse-tvOS-Info.plist
       properties:
         CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes:
           - audio
@@ -153,6 +159,8 @@ targets:
       path: Generated/MuseWidget-Info.plist
       properties:
         CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
