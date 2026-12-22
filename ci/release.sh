@@ -32,41 +32,200 @@ chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
 grep -q "BEGIN PRIVATE KEY" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 || { echo "::error::ASC_PRIVATE_KEY does not look like a .p8 private key"; exit 1; }
 openssl pkey -in ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -noout 2>/dev/null || { echo "::error::ASC_PRIVATE_KEY is not a valid EC private key (paste may be truncated)"; exit 1; }
 echo "Private key parses OK."
-# Preflight: call the App Store Connect API with a JWT signed by this key.
-# 401 here = Key ID / Issuer / .p8 do not belong together (re-paste all three
-# from the same key). 200 here but Xcode 401 later = key role is not Admin
-# (automatic signing needs Admin; App Manager is not enough).
+# Manual signing via ASC API: automatic signing cannot create a tvOS
+# profile when the team has no registered devices.
 python3 - <<'PYEOF'
-import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
-def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+# --- Manual signing setup via App Store Connect API -------------------------
+# Automatic signing cannot create a tvOS provisioning profile when the team
+# has no registered devices. Instead, with the Admin ASC key we:
+#   1. create a fresh Apple Distribution certificate (private key stays on
+#      this ephemeral runner; older distribution certs are revoked only when
+#      needed to stay under Apple's limit, oldest first),
+#   2. (re)create App Store provisioning profiles for iOS app, iOS widget
+#      and tvOS app (same-named old profiles are deleted first),
+#   3. install the profiles and write /tmp/signing.env for the shell steps.
+# Idempotent: safe to run on every release.
+import base64, json, os, secrets, subprocess, sys, time
+import urllib.request, urllib.error, urllib.parse
+
+API = "https://api.appstoreconnect.apple.com/v1"
 kid, iss = os.environ['ASC_KEY_ID'], os.environ['ASC_ISSUER_ID']
-now = int(time.time())
-head = b64(json.dumps({"alg":"ES256","kid":kid,"typ":"JWT"}).encode())
-body = b64(json.dumps({"iss":iss,"iat":now,"exp":now+900,"aud":"appstoreconnect-v1"}).encode())
-msg = f"{head}.{body}".encode()
-key = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{kid}.p8")
-der = subprocess.run(['openssl','dgst','-sha256','-sign',key],input=msg,capture_output=True).stdout
-# DER ECDSA sig -> raw r||s
-assert der[0] == 0x30
-i = 2
-def read_int(d, i):
-    assert d[i] == 0x02
-    ln = d[i+1]; v = d[i+2:i+2+ln].lstrip(b'\x00').rjust(32, b'\x00')
-    return v, i+2+ln
-r, i = read_int(der, i); s, i = read_int(der, i)
-jwt = f"{head}.{body}.{b64(r+s)}"
-req = urllib.request.Request("https://api.appstoreconnect.apple.com/v1/apps?limit=1",
-                             headers={"Authorization": f"Bearer {jwt}"})
+key_path = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{kid}.p8")
+
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+def make_jwt():
+    now = int(time.time())
+    head = b64(json.dumps({"alg":"ES256","kid":kid,"typ":"JWT"}).encode())
+    body = b64(json.dumps({"iss":iss,"iat":now,"exp":now+900,"aud":"appstoreconnect-v1"}).encode())
+    msg = f"{head}.{body}".encode()
+    der = subprocess.run(['openssl','dgst','-sha256','-sign',key_path],
+                         input=msg, capture_output=True, check=True).stdout
+    assert der[0] == 0x30
+    i = 2
+    def read_int(d, i):
+        assert d[i] == 0x02
+        ln = d[i+1]; v = d[i+2:i+2+ln].lstrip(b'\x00').rjust(32, b'\x00')
+        return v, i+2+ln
+    r, i = read_int(der, i); s, i = read_int(der, i)
+    return f"{head}.{body}.{b64(r+s)}"
+JWT = make_jwt()
+
+class ASCError(Exception):
+    def __init__(self, code, detail): super().__init__(f"HTTP {code}: {detail}"); self.code = code
+
+def api(method, path, payload=None):
+    req = urllib.request.Request(API + path, method=method,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Authorization": f"Bearer {JWT}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read()
+            return resp.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raise ASCError(e.code, e.read().decode(errors='replace')[:600])
+
+def get_all(path):
+    out, url = [], path
+    while url:
+        _, data = api('GET', url)
+        out += data.get('data', [])
+        nxt = (data.get('links') or {}).get('next')
+        url = nxt[len(API):] if nxt and nxt.startswith(API) else None
+    return out
+
 try:
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        print(f"::notice::ASC API preflight HTTP {resp.status} - key ID/issuer/.p8 match. If Xcode still gets 401, this key is not Admin role.")
-except urllib.error.HTTPError as e:
-    detail = e.read().decode(errors='replace')[:300]
-    print(f"::error::ASC API preflight HTTP {e.code} - Key ID, Issuer ID and .p8 do not match each other. Re-copy ASC_KEY_ID and ASC_PRIVATE_KEY from the SAME newly generated Admin key (do not reuse the old key.txt). Apple said: {detail}")
+    # Preflight (also proves key/issuer/.p8 belong together)
+    api('GET', '/apps?limit=1')
+    print("::notice::ASC API preflight HTTP 200 - key ID/issuer/.p8 match.")
+
+    # --- bundle IDs ---
+    def bundle_id(identifier):
+        q = urllib.parse.quote(identifier)
+        items = get_all(f'/bundleIds?filter[identifier]={q}&limit=200')
+        exact = [b for b in items if b['attributes'].get('identifier') == identifier]
+        if not exact:
+            raise ASCError(404, f"Bundle ID {identifier} not found in developer account; "
+                                "create it in Certificates, Identifiers & Profiles first")
+        exact.sort(key=lambda b: 0 if b['attributes'].get('platform') == 'UNIVERSAL' else 1)
+        b = exact[0]
+        try:
+            caps = get_all(f"/bundleIds/{b['id']}/bundleIdCapabilities?limit=200")
+            kinds = sorted(c['attributes'].get('capabilityType','?') for c in caps)
+            print(f"::notice::{identifier} capabilities: {', '.join(kinds) or 'none'}")
+        except ASCError as e:
+            print(f"::warning::could not list capabilities for {identifier}: {e}")
+        return b['id']
+    main_bid = bundle_id('com.liujie.muse.player')
+    widget_bid = bundle_id('com.liujie.muse.player.widget')
+
+    PROFILES = [  # env var, base name, profile type, bundle id resource
+        ('PROFILE_IOS',    'Muse One iOS App Store',    'IOS_APP_STORE',  main_bid),
+        ('PROFILE_WIDGET', 'Muse One Widget App Store', 'IOS_APP_STORE',  widget_bid),
+        ('PROFILE_TVOS',   'Muse One tvOS App Store',   'TVOS_APP_STORE', main_bid),
+    ]
+    # Delete same-named old profiles so recreation is idempotent
+    existing = get_all('/profiles?filter[profileType]=IOS_APP_STORE,TVOS_APP_STORE&limit=200')
+    our_names = {p[1] for p in PROFILES}
+    for p in existing:
+        if p['attributes'].get('name') in our_names:
+            api('DELETE', f"/profiles/{p['id']}")
+            print(f"::notice::deleted old profile {p['attributes']['name']}")
+
+    # --- distribution certificate ---
+    certs = [c for c in get_all('/certificates?limit=200')
+             if c['attributes'].get('certificateType') in ('DISTRIBUTION', 'IOS_DISTRIBUTION')]
+    certs.sort(key=lambda c: c['attributes'].get('expirationDate') or '')
+    # Keep at most one pre-existing cert; revoke oldest extras to stay under
+    # Apple's distribution-certificate limit (their private keys are not on
+    # this runner anyway). Already-uploaded builds are unaffected.
+    while len(certs) >= 2:
+        old = certs.pop(0)
+        api('DELETE', f"/certificates/{old['id']}")
+        print(f"::notice::revoked oldest distribution certificate "
+              f"{old['attributes'].get('displayName')} exp {old['attributes'].get('expirationDate')}")
+    subprocess.run(['openssl','req','-new','-newkey','rsa:2048','-nodes',
+                    '-keyout','/tmp/dist.key','-out','/tmp/dist.csr',
+                    '-subj','/CN=Muse One Distribution'], check=True, capture_output=True)
+    csr = open('/tmp/dist.csr').read()
+    cert = None
+    for ctype in ('DISTRIBUTION', 'IOS_DISTRIBUTION'):
+        try:
+            _, data = api('POST', '/certificates', {'data': {
+                'type': 'certificates',
+                'attributes': {'certificateType': ctype, 'csrContent': csr}}})
+            cert = data['data']; break
+        except ASCError as e:
+            print(f"::warning::certificate type {ctype} failed: {e}")
+    if cert is None:
+        raise ASCError(0, 'could not create distribution certificate (limit reached?)')
+    print(f"::notice::created distribution certificate {cert['attributes'].get('displayName')} "
+          f"({cert['attributes'].get('certificateType')}) exp {cert['attributes'].get('expirationDate')}")
+    open('/tmp/dist.cer','wb').write(base64.b64decode(cert['attributes']['certificateContent']))
+    subprocess.run(['openssl','x509','-inform','DER','-in','/tmp/dist.cer','-out','/tmp/dist.pem'],
+                   check=True, capture_output=True)
+    p12_pass = secrets.token_hex(16)
+    subprocess.run(['openssl','pkcs12','-export','-inkey','/tmp/dist.key','-in','/tmp/dist.pem',
+                    '-out','/tmp/dist.p12','-passout',f'pass:{p12_pass}'],
+                   check=True, capture_output=True)
+    open('/tmp/dist.p12.pass','w').write(p12_pass)
+    os.chmod('/tmp/dist.key', 0o600); os.chmod('/tmp/dist.p12', 0o600)
+
+    # --- profiles ---
+    prof_dirs = [os.path.expanduser('~/Library/MobileDevice/Provisioning Profiles'),
+                 os.path.expanduser('~/Library/Developer/Xcode/UserData/Provisioning Profiles')]
+    for d in prof_dirs: os.makedirs(d, exist_ok=True)
+    env = {}
+    for env_var, name, ptype, bid in PROFILES:
+        created = None
+        for attempt_name in (name, f"{name} {os.environ.get('GITHUB_RUN_NUMBER','')}".strip()):
+            try:
+                _, data = api('POST', '/profiles', {'data': {
+                    'type': 'profiles',
+                    'attributes': {'name': attempt_name, 'profileType': ptype},
+                    'relationships': {
+                        'bundleId': {'data': {'type': 'bundleIds', 'id': bid}},
+                        'certificates': {'data': [{'type': 'certificates', 'id': cert['id']}]}}}})
+                created = data['data']; name = attempt_name; break
+            except ASCError as e:
+                if e.code == 409 and attempt_name == name:
+                    print(f"::warning::profile name {name} still taken, retrying with suffix")
+                    continue
+                raise
+        attrs = created['attributes']
+        blob = base64.b64decode(attrs['profileContent'])
+        for d in prof_dirs:
+            open(os.path.join(d, attrs['uuid'] + '.mobileprovision'), 'wb').write(blob)
+        env[env_var] = name
+        print(f"::notice::created profile {name} ({ptype}) exp {attrs.get('expirationDate')}")
+    with open('/tmp/signing.env', 'w') as f:
+        for k, v in env.items():
+            f.write(f"{k}='{v}'\n")
+    print("::notice::manual signing setup complete")
+except ASCError as e:
+    print(f"::error::ASC signing setup failed: {e}")
     sys.exit(1)
-except Exception as e:
-    print(f"::warning::ASC API preflight could not run ({e}); continuing to archive.")
 PYEOF
+
+# Import the distribution certificate into a temporary keychain
+KC=/tmp/muse-build.keychain-db
+KP=$(openssl rand -hex 16)
+security delete-keychain "$KC" 2>/dev/null || true
+security create-keychain -p "$KP" "$KC"
+security set-keychain-settings -lut 21600 "$KC"
+security unlock-keychain -p "$KP" "$KC"
+security list-keychains -d user -s "$KC" login.keychain-db
+security import /tmp/dist.p12 -k "$KC" -P "$(cat /tmp/dist.p12.pass)" -T /usr/bin/codesign -T /usr/bin/security
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null
+trap 'security delete-keychain "$KC" 2>/dev/null; rm -f /tmp/dist.key /tmp/dist.p12 /tmp/dist.p12.pass' EXIT
+IDENTITY_HASH=$(security find-identity -v -p codesigning "$KC" | awk '/Distribution/{print $2; exit}')
+if [ -z "$IDENTITY_HASH" ]; then
+  security find-identity -v -p codesigning "$KC" || true
+  echo "::error::distribution identity not found in temporary keychain"; exit 1
+fi
+echo "::notice::signing identity $IDENTITY_HASH"
+set -a; . /tmp/signing.env; set +a
+export IDENTITY_HASH
+
 python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
 python3 - <<'PYEOF'
 import json, subprocess, os
@@ -105,13 +264,36 @@ sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.y
 BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1}))
 sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
 echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $TEAM_ID"
+
+# Manual signing per target (profile names from ASC setup above)
+python3 - <<'PYEOF'
+import os, re, sys
+profiles = {'Muse-iOS': os.environ['PROFILE_IOS'],
+            'MuseWidget': os.environ['PROFILE_WIDGET'],
+            'Muse-tvOS': os.environ['PROFILE_TVOS']}
+lines = open('project.yml').read().split('\n')
+out, current, done = [], None, set()
+for line in lines:
+    m = re.match(r'^  ([\w-]+):\s*$', line)
+    if m: current = m.group(1)
+    out.append(line)
+    if current in profiles and current not in done and line == '      base:':
+        out.append('        CODE_SIGN_STYLE: Manual')
+        out.append('        CODE_SIGN_IDENTITY: "' + os.environ['IDENTITY_HASH'] + '"')
+        out.append('        PROVISIONING_PROFILE_SPECIFIER: "' + profiles[current] + '"')
+        done.add(current)
+if done != set(profiles):
+    print('::error::could not patch signing for targets ' + str(set(profiles)-done)); sys.exit(1)
+open('project.yml','w').write('\n'.join(out))
+print('::notice::project.yml patched for manual signing: ' + ', '.join(sorted(done)))
+PYEOF
 xcodegen generate
 AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS"; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
   echo "=== Archiving $scheme ==="
   if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
-    -archivePath "/tmp/$scheme.xcarchive" -allowProvisioningUpdates -allowProvisioningDeviceRegistration $AUTH archive > "/tmp/$scheme-archive.log" 2>&1; then
+    -archivePath "/tmp/$scheme.xcarchive" archive > "/tmp/$scheme-archive.log" 2>&1; then
     tail -100 "/tmp/$scheme-archive.log"
     # GitHub shows at most 10 error annotations per step: emit only the
     # most relevant lines, never dSYM/symbol noise.
@@ -119,6 +301,7 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
     exit 65
   fi
   tail -20 "/tmp/$scheme-archive.log"
+  if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE="$PROFILE_TVOS"; else APP_PROFILE="$PROFILE_IOS"; fi
   cat > /tmp/exportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -126,7 +309,12 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 <key>method</key><string>app-store-connect</string>
 <key>destination</key><string>upload</string>
 <key>teamID</key><string>$TEAM_ID</string>
-<key>signingStyle</key><string>automatic</string>
+<key>signingStyle</key><string>manual</string>
+<key>signingCertificate</key><string>$IDENTITY_HASH</string>
+<key>provisioningProfiles</key><dict>
+<key>com.liujie.muse.player</key><string>$APP_PROFILE</string>
+<key>com.liujie.muse.player.widget</key><string>$PROFILE_WIDGET</string>
+</dict>
 <key>uploadSymbols</key><false/>
 <key>stripSwiftSymbols</key><true/>
 <key>manageAppVersionAndBuildNumber</key><false/>
@@ -134,7 +322,7 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 PLIST
   echo "=== Uploading $scheme to TestFlight ==="
   if ! xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
-    -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH > "/tmp/$scheme-export.log" 2>&1; then
+    -exportOptionsPlist /tmp/exportOptions.plist $AUTH > "/tmp/$scheme-export.log" 2>&1; then
     tail -100 "/tmp/$scheme-export.log"
     grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
     echo "::error::$scheme export tail: $(tail -3 "/tmp/$scheme-export.log" | tr '\n' ' ')"
