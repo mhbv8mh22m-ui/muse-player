@@ -531,7 +531,7 @@ struct PlayerView: View {
         vlcProgressTicks += 1
         if vlcProgressTicks % 5 == 0, let vodItem, let episode {
             store.recordProgress(item: vodItem, episode: episode,
-                                 position: position)
+                                 position: position, duration: duration)
         }
         if skipOutro > 0, !outroTriggered, episode != nil,
            duration > skipOutro + 60,
@@ -1098,7 +1098,7 @@ struct PlayerView: View {
             Task { @MainActor in
                 store.recordProgress(
                     item: vodItem, episode: episode,
-                    position: time.seconds
+                    position: time.seconds, duration: durationSeconds
                 )
             }
         }
@@ -1560,7 +1560,8 @@ struct PlayerView: View {
         if let vodItem, let episode, let player {
             store.recordProgress(
                 item: vodItem, episode: episode,
-                position: player.currentTime().seconds
+                position: player.currentTime().seconds,
+                duration: durationSeconds
             )
         }
         player?.pause()
