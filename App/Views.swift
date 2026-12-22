@@ -3313,12 +3313,12 @@ struct TabBarItem: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             Image(systemName: tab.icon)
-                .font(.system(size: 20, weight: .semibold))
-                .frame(height: 24)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(height: 21)
             Text(tab.title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
@@ -3326,7 +3326,7 @@ struct TabBarItem: View {
                          : focused ? Theme.amber
                          : Color.primary.opacity(0.92))
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .background {
             if focused {
                 Capsule()
@@ -3362,7 +3362,7 @@ struct AssistantTabLabel: View {
     var body: some View {
         // 与其他图标单层对齐（真机反馈上下两层错位）：头像
         // 缩到与图标同高一排，不再向上突出。
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             ZStack {
                 Circle()
                     .strokeBorder(
@@ -3371,22 +3371,22 @@ struct AssistantTabLabel: View {
                                      .clear, Theme.amber],
                             center: .center),
                         lineWidth: focused ? 3 : 2)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 25, height: 25)
                     .rotationEffect(.degrees(spin ? 360 : 0))
                 AvatarVideoView()
-                    .frame(width: 24, height: 24)
+                    .frame(width: 21, height: 21)
                     .clipShape(Circle())
                     .shadow(color: Theme.amber.opacity(0.65),
                             radius: breathe ? 8 : 4)
             }
-            .frame(height: 24)
+            .frame(height: 21)
             Text("助手")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(focused || selected
                                  ? Theme.amber : Color.primary.opacity(0.92))
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         #if os(tvOS)
         .scaleEffect(focused ? 1.16 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8),
