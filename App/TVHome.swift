@@ -1773,7 +1773,7 @@ struct TVPlayerControlBar: View {
                 } label: {
                     TVControlLabel(
                         icon: "gauge.with.dots.needle.50percent",
-                        text: "\(rate, specifier: "%g")× 倍速")
+                        text: String(format: "%g× 倍速", rate))
                 }
                 .focused(focus, equals: .rate)
 
