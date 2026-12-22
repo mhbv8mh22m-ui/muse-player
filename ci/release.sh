@@ -393,15 +393,30 @@ for scheme_dest in $SCHEME_LIST; do
     fi
     echo "$IPA" > /tmp/current-ipa-path
   }
-  upload_ipa() { # $1=ipa
+  upload_ipa() { # $1=ipa ; altool exit code alone is unreliable (false-green
+    # runs #18/#21: exit 0 but build never appeared in ASC). Require an
+    # explicit success phrase and fail on any ERROR/ITMS line.
     echo "=== Uploading $1 via altool ($ALTOOL_TYPE) ==="
-    if ! xcrun altool --upload-app -f "$1" -t "$ALTOOL_TYPE" \
-        --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > "/tmp/$scheme-upload.log" 2>&1; then
-      tail -50 "/tmp/$scheme-upload.log"
-      grep -iE "error:|ITMS" "/tmp/$scheme-upload.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme upload: $line"; done
+    set +e
+    xcrun altool --upload-app -f "$1" -t "$ALTOOL_TYPE" \
+        --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > "/tmp/$scheme-upload.log" 2>&1
+    ALTOOL_RC=$?
+    set -e
+    tail -20 "/tmp/$scheme-upload.log"
+    if grep -qiE "ERROR|ITMS-[0-9]+" "/tmp/$scheme-upload.log"; then
+      grep -iE "ERROR|ITMS" "/tmp/$scheme-upload.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme upload: $line"; done
+      echo "::error::$scheme altool reported errors (rc=$ALTOOL_RC); upload NOT confirmed"
       return 1
     fi
-    tail -5 "/tmp/$scheme-upload.log"
+    if [ "$ALTOOL_RC" -ne 0 ]; then
+      echo "::error::$scheme altool exited $ALTOOL_RC; upload NOT confirmed"
+      return 1
+    fi
+    if ! grep -qiE "No errors uploading|UPLOAD SUCCEEDED|Successfully uploaded" "/tmp/$scheme-upload.log"; then
+      echo "::error::$scheme altool output has no success phrase; upload NOT confirmed (false-green guard)"
+      return 1
+    fi
+    echo "::notice::$scheme UPLOAD confirmed by altool success phrase"
   }
   cat > /tmp/exportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -619,7 +634,7 @@ try:
                                     'beta': beta.get(beta_id) or {}}
         states = {p: builds.get(p, {}).get('state', 'NOT_SEEN_YET') for p in PLATFORMS}
         if states != last_states:
-            print(f"build {BUILD_NUMBER} processing: " +
+            print(f"::notice::build {BUILD_NUMBER} ASC state: " +
                   ', '.join(f"{p}={states[p]}" for p in PLATFORMS) +
                   f" ({int(time.time()-started)}s elapsed)")
             last_states = states
@@ -629,11 +644,15 @@ try:
         if all(states[p] == 'VALID' for p in PLATFORMS):
             break
         if time.time() >= deadline:
-            if auto_access:
-                print(f"::warning::build {BUILD_NUMBER} still processing after {WAIT_MINUTES} min, "
-                      f"but group '{group_name}' has access to all builds, so it becomes "
-                      "installable automatically once processing finishes.")
-                sys.exit(0)
+            # False-green guard: timeout is failure, never warning-exit-0.
+            # NOT_SEEN_YET means ASC never saw the build (upload did not
+            # land); PROCESSING means it landed but is slow. Both fail so
+            # a green run always means VALID + in group.
+            never = [p for p in PLATFORMS if states[p] == 'NOT_SEEN_YET']
+            if never:
+                fail(f"build {BUILD_NUMBER} NEVER appeared in App Store Connect "
+                     f"after {WAIT_MINUTES} min for {', '.join(never)} ({states}); "
+                     "upload did not land - check Apple delivery email")
             fail(f"build {BUILD_NUMBER} still processing after {WAIT_MINUTES} min ({states})")
         time.sleep(60)
 
