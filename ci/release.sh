@@ -270,6 +270,7 @@ sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.y
 # Unique, ever-increasing build number (TestFlight rejects duplicates).
 # Offset by 100 so a first release run never collides with a manual build 1.
 BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1}))
+export BUILD_NUMBER
 sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
 echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $TEAM_ID"
 
@@ -338,4 +339,193 @@ PLIST
   fi
   tail -20 "/tmp/$scheme-export.log"
 done
-echo "ALL UPLOADED - builds now process in App Store Connect (usually 5-30 min), then add internal testers under TestFlight"
+echo "ALL UPLOADED - now adding builds to the internal TestFlight group automatically"
+# --- Add the new builds to the internal test group via ASC API --------------
+# Uploading alone does not make a build installable: it must belong to a
+# TestFlight group, which used to be a manual App Store Connect step (and a
+# build missing from the group shows as unavailable/removed in TestFlight).
+# Here we, idempotently:
+#   1. find the internal group (default name below, TF_INTERNAL_GROUP to
+#      override; falls back to the only internal group if the name differs),
+#   2. set hasAccessToAllBuilds so future builds are available automatically,
+#   3. wait for this run's iOS + tvOS builds to finish processing (VALID),
+#      fixing export compliance if Apple still asks,
+#   4. explicitly add both builds to the group (skipping ones already in).
+python3 - <<'PYEOF'
+import base64, json, os, subprocess, sys, time
+import urllib.request, urllib.error, urllib.parse
+
+API = "https://api.appstoreconnect.apple.com/v1"
+BUNDLE_ID = "com.liujie.muse.player"
+GROUP_NAME = os.environ.get("TF_INTERNAL_GROUP", "缪斯群")
+BUILD_NUMBER = os.environ["BUILD_NUMBER"]
+WAIT_MINUTES = int(os.environ.get("TF_WAIT_MINUTES", "45"))
+PLATFORMS = ("IOS", "TV_OS")
+kid, iss = os.environ['ASC_KEY_ID'], os.environ['ASC_ISSUER_ID']
+key_path = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{kid}.p8")
+
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+_jwt = [None, 0]
+def jwt():
+    if _jwt[0] and time.time() - _jwt[1] < 600:
+        return _jwt[0]
+    now = int(time.time())
+    head = b64(json.dumps({"alg":"ES256","kid":kid,"typ":"JWT"}).encode())
+    body = b64(json.dumps({"iss":iss,"iat":now,"exp":now+900,"aud":"appstoreconnect-v1"}).encode())
+    der = subprocess.run(['openssl','dgst','-sha256','-sign',key_path],
+                         input=f"{head}.{body}".encode(), capture_output=True, check=True).stdout
+    i = 2
+    def read_int(d, i):
+        ln = d[i+1]
+        return d[i+2:i+2+ln].lstrip(b'\x00').rjust(32, b'\x00'), i+2+ln
+    r, i = read_int(der, i); s, i = read_int(der, i)
+    _jwt[0], _jwt[1] = f"{head}.{body}.{b64(r+s)}", now
+    return _jwt[0]
+
+class ASCError(Exception):
+    def __init__(self, code, detail): super().__init__(f"HTTP {code}: {detail}"); self.code = code
+
+def api(method, path, payload=None):
+    last = None
+    for attempt in range(3):
+        req = urllib.request.Request(API + path, method=method,
+            data=json.dumps(payload).encode() if payload is not None else None,
+            headers={"Authorization": f"Bearer {jwt()}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                raw = resp.read()
+                return resp.status, json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            last = ASCError(e.code, e.read().decode(errors='replace')[:600])
+            if e.code not in (429, 500, 502, 503, 504):
+                raise last
+        except urllib.error.URLError as e:
+            last = ASCError(0, str(e))
+        time.sleep(10 * (attempt + 1))
+    raise last
+
+def get_all(path):
+    out, included, url = [], [], path
+    while url:
+        _, data = api('GET', url)
+        out += data.get('data', []) if isinstance(data.get('data'), list) else []
+        included += data.get('included', [])
+        nxt = (data.get('links') or {}).get('next')
+        url = nxt[len(API):] if nxt and nxt.startswith(API) else None
+    return out, included
+
+def fail(msg):
+    print(f"::error::{msg}")
+    print("::error::Builds were uploaded; add them manually in App Store Connect > "
+          f"Muse One > TestFlight > internal group '{GROUP_NAME}' > add build {BUILD_NUMBER}.")
+    sys.exit(1)
+
+try:
+    apps, _ = get_all('/apps?filter[bundleId]=' + urllib.parse.quote(BUNDLE_ID))
+    if not apps:
+        fail(f"app {BUNDLE_ID} not found via ASC API")
+    app_id = apps[0]['id']
+
+    groups, _ = get_all(f'/betaGroups?filter[app]={app_id}&limit=200')
+    internal = [g for g in groups if g['attributes'].get('isInternalGroup')]
+    group = next((g for g in internal if g['attributes'].get('name') == GROUP_NAME), None) \
+        or next((g for g in groups if g['attributes'].get('name') == GROUP_NAME), None) \
+        or (internal[0] if len(internal) == 1 else None)
+    if group is None:
+        names = ', '.join(g['attributes'].get('name', '?') for g in groups) or 'none'
+        fail(f"internal TestFlight group '{GROUP_NAME}' not found (groups: {names})")
+    group_id, group_name = group['id'], group['attributes'].get('name')
+    print(f"::notice::internal TestFlight group: {group_name} ({group_id})")
+
+    # Future builds available to the group automatically (internal groups only).
+    auto_access = bool(group['attributes'].get('hasAccessToAllBuilds'))
+    if not auto_access and group['attributes'].get('isInternalGroup'):
+        try:
+            api('PATCH', f'/betaGroups/{group_id}', {'data': {
+                'type': 'betaGroups', 'id': group_id,
+                'attributes': {'hasAccessToAllBuilds': True}}})
+            auto_access = True
+            print("::notice::hasAccessToAllBuilds enabled - future builds join the group automatically")
+        except ASCError as e:
+            print(f"::warning::could not enable hasAccessToAllBuilds: {e}")
+    elif auto_access:
+        print("::notice::hasAccessToAllBuilds already enabled")
+
+    # Wait for this run's builds (same build number, iOS + tvOS) to process.
+    deadline = time.time() + WAIT_MINUTES * 60
+    builds, last_states, started = {}, None, time.time()
+    while True:
+        items, included = get_all(
+            f'/builds?filter[app]={app_id}&filter[version]={BUILD_NUMBER}'
+            '&include=preReleaseVersion,buildBetaDetail&limit=200')
+        prv = {x['id']: x['attributes'] for x in included if x['type'] == 'preReleaseVersions'}
+        beta = {x['id']: x['attributes'] for x in included if x['type'] == 'buildBetaDetails'}
+        builds = {}
+        for b in items:
+            rel = (b.get('relationships') or {})
+            prv_id = ((rel.get('preReleaseVersion') or {}).get('data') or {}).get('id')
+            platform = (prv.get(prv_id) or {}).get('platform')
+            if platform in PLATFORMS:
+                beta_id = ((rel.get('buildBetaDetail') or {}).get('data') or {}).get('id')
+                builds[platform] = {'id': b['id'],
+                                    'state': b['attributes'].get('processingState'),
+                                    'beta_id': beta_id,
+                                    'beta': beta.get(beta_id) or {}}
+        states = {p: builds.get(p, {}).get('state', 'NOT_SEEN_YET') for p in PLATFORMS}
+        if states != last_states:
+            print(f"::notice::build {BUILD_NUMBER} processing: " +
+                  ', '.join(f"{p}={states[p]}" for p in PLATFORMS) +
+                  f" ({int(time.time()-started)}s elapsed)")
+            last_states = states
+        bad = [p for p in PLATFORMS if states[p] in ('FAILED', 'INVALID')]
+        if bad:
+            fail(f"build {BUILD_NUMBER} processing failed for {', '.join(bad)}; see App Store Connect")
+        if all(states[p] == 'VALID' for p in PLATFORMS):
+            break
+        if time.time() >= deadline:
+            if auto_access:
+                print(f"::warning::build {BUILD_NUMBER} still processing after {WAIT_MINUTES} min, "
+                      f"but group '{group_name}' has access to all builds, so it becomes "
+                      "installable automatically once processing finishes.")
+                sys.exit(0)
+            fail(f"build {BUILD_NUMBER} still processing after {WAIT_MINUTES} min ({states})")
+        time.sleep(60)
+
+    # Export compliance, if Apple still asks despite the Info.plist key.
+    for platform in PLATFORMS:
+        b = builds[platform]
+        if b['beta'].get('internalBuildState') == 'MISSING_EXPORT_COMPLIANCE' and b['beta_id']:
+            try:
+                api('PATCH', f"/buildBetaDetails/{b['beta_id']}", {'data': {
+                    'type': 'buildBetaDetails', 'id': b['beta_id'],
+                    'attributes': {'usesNonExemptEncryption': False}}})
+                print(f"::notice::{platform} export compliance answered (no non-exempt encryption)")
+            except ASCError as e:
+                print(f"::warning::{platform} export compliance update failed: {e}")
+
+    # Explicitly add both builds (idempotent: skip ones already in the group).
+    existing, _ = get_all(f'/betaGroups/{group_id}/relationships/builds?limit=200')
+    existing_ids = {x['id'] for x in existing}
+    for platform in PLATFORMS:
+        bid = builds[platform]['id']
+        if bid in existing_ids:
+            print(f"::notice::{platform} build {BUILD_NUMBER} already in group '{group_name}'")
+            continue
+        try:
+            api('POST', f'/betaGroups/{group_id}/relationships/builds',
+                {'data': [{'type': 'builds', 'id': bid}]})
+            print(f"::notice::{platform} build {BUILD_NUMBER} added to group '{group_name}'")
+        except ASCError as e:
+            if e.code in (409, 422) and 'already' in str(e).lower():
+                print(f"::notice::{platform} build {BUILD_NUMBER} already in group '{group_name}'")
+            elif auto_access:
+                print(f"::warning::{platform} explicit group add failed ({e}); "
+                      "hasAccessToAllBuilds still covers it")
+            else:
+                fail(f"{platform} build {BUILD_NUMBER} could not be added to group '{group_name}': {e}")
+    print(f"::notice::build {BUILD_NUMBER} (iOS + tvOS) is in internal group '{group_name}' - "
+          "install/update from TestFlight, no manual step needed")
+except ASCError as e:
+    fail(f"adding build {BUILD_NUMBER} to internal group failed: {e}")
+PYEOF
+echo "DONE - iOS + tvOS uploaded and added to the internal TestFlight group"
