@@ -6,12 +6,19 @@ for v in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY TEAM_ID; do
   eval "val=\${$v:-}"
   if [ -z "$val" ]; then echo "::error::Missing required secret $v (GitHub Settings > Secrets > Actions)"; exit 1; fi
 done
+# Sanitize pasted secrets: strip whitespace; tolerate AuthKey_XXXX.p8 filename as key id
+ASC_KEY_ID=$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]' | sed 's/^AuthKey_//; s/\.p8$//')
+ASC_ISSUER_ID=$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')
+TEAM_ID=$(printf %s "$TEAM_ID" | tr -d '[:space:]')
+echo "Key ID length: ${#ASC_KEY_ID}, Issuer length: ${#ASC_ISSUER_ID}, Team length: ${#TEAM_ID}"
 xcodebuild -version
 mkdir -p ~/.appstoreconnect/private_keys
 # Accept the .p8 pasted either as real multiline text or with literal \n escapes
 python3 -c "import os; k=os.environ['ASC_PRIVATE_KEY'].replace('\\n','\n'); open(os.path.expanduser('~/.appstoreconnect/private_keys/AuthKey_%s.p8'%os.environ['ASC_KEY_ID']),'w').write(k if k.endswith('\n') else k+'\n')"
 chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
 grep -q "BEGIN PRIVATE KEY" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 || { echo "::error::ASC_PRIVATE_KEY does not look like a .p8 private key"; exit 1; }
+openssl pkey -in ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -noout 2>/dev/null || { echo "::error::ASC_PRIVATE_KEY is not a valid EC private key (paste may be truncated)"; exit 1; }
+echo "Private key parses OK. If Apple still returns 401, the API key likely lacks Admin role or Key ID/Issuer do not match this .p8."
 python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
 python3 - <<'PYEOF'
 import json, subprocess, os
