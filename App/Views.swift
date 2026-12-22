@@ -2272,7 +2272,7 @@ struct SettingsView: View {
     }
 
     private var avSummary: String {
-        let kernelText = kernel == "av" ? "系统" : kernel == "vlc" ? "VLC" : kernel == "strong" ? "强核 mpv" : "自动"
+        let kernelText = kernel == "av" ? "系统" : kernel == "vlc" ? "VLC" : kernel == "strong" ? "自动（强核停用）" : "自动"
         let rateText = playbackRate == 1.0 ? "1.0x"
             : String(format: "%.2gx", playbackRate)
         return "内核 \(kernelText) · 默认倍速 \(rateText) · 画质增强 · 陪看\(companionMode ? "开" : "关")"
@@ -2802,7 +2802,6 @@ struct SettingsView: View {
                     Text("自动").tag("auto")
                     Text("系统").tag("av")
                     Text("VLC").tag("vlc")
-                    Text("强核 mpv").tag("strong")
                 }
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
@@ -3287,7 +3286,7 @@ struct SettingsView: View {
             HStack {
                 Label("开源内核", systemImage: "cpu")
                 Spacer()
-                Text("VLCKit · MPVKit (LGPL)")
+                Text("VLCKit (LGPL)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
