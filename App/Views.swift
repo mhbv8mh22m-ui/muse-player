@@ -665,8 +665,6 @@ struct NowView: View {
             #if os(iOS)
             // 不要标题栏：最近播放海报直接占满上部
             .toolbar(.hidden, for: .navigationBar)
-            #elseif !os(macOS)
-            .navigationBarTitleDisplayMode(.inline)
             #endif
             .task(id: heroItem?.id) {
                 palette = await PosterPalette.load(

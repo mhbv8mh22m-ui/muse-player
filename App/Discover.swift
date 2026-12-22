@@ -215,8 +215,6 @@ struct DiscoverView: View {
             #if os(iOS)
             // 不要标题栏：「发现」透明大字直接浮在海报墙里
             .toolbar(.hidden, for: .navigationBar)
-            #elseif !os(macOS)
-            .navigationBarTitleDisplayMode(.inline)
             #endif
             .onChange(of: layout) { _, _ in posterPage = 0 }
             .onChange(of: source) { _, _ in posterPage = 0 }
