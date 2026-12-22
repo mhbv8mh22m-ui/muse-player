@@ -1,15 +1,15 @@
 import AVFoundation
 import Foundation
 
-// MARK: - 播放内核升级（双核做实 + 第三核接口预留）
+// MARK: - 播放内核升级（三核：系统 + VLC + 强核 mpv）
 //
-// 现行双核：系统核（AVPlayer）+ VLC 核（VLCKit，LGPL-2.1）。
-// 这一层把「失败怎么办」做实：自动换核、断线重连（退避）、
+// 现行三核：系统核（AVPlayer）+ VLC 核（VLCKit，LGPL-2.1）
+// + 强核（mpv/libmpv，经 MPVKit LGPL 版 SPM 二进制接入）。
+// 这一层把「失败怎么办」做实：三级自动换核、断线重连（退避）、
 // 卡顿分级自救（降码率→提示换线/换核→顺了恢复）、下一集
 // 预加载资产复用、字幕/音轨统一模型、格式覆盖说明。
-// 第三核（强核）只备接口与计划，不假装已接入：评估见
-// 仓库根目录 KERNEL.md（KSPlayer 默认 GPL 且免费版 iOS 真机
-// 不可用；MPVKit 维护弱、与 VLC 功能重叠、体积翻倍）。
+// 选型与许可证证据见仓库根目录 KERNEL.md（KSPlayer 免费版
+// GPL 且 iOS 真机不在覆盖内，故不用；MPVKit 选 LGPL 产品）。
 
 // MARK: 内核注册表（第三核插槽）
 
@@ -29,20 +29,20 @@ enum PlaybackKernelRegistry {
         .init(id: "vlc", name: "VLC 核", isAvailable: true,
               summary: "MKV 等怪格式与直播协议兜底",
               strengths: ["格式广", "多音轨", "内嵌字幕", "RTSP/RTMP"]),
-        .init(id: "strong", name: "强核（规划中）", isAvailable: false,
-              summary: "mpv/KSPlayer 类，评估后暂不接入",
-              strengths: ["ASS 特效字幕", "杜比视界映射", "音轨直通"]),
+        .init(id: "strong", name: "强核 mpv", isAvailable: true,
+              summary: "ASS 特效字幕 / 杜比视界 / 怪格式终极兜底",
+              strengths: ["ASS 特效字幕", "杜比视界映射", "多音轨", "色调映射"]),
     ]
 
     static func descriptor(id: String) -> PlaybackKernelDescriptor? {
         all.first { $0.id == id }
     }
 
-    /// 强核为何还没接（一句话诚实版，设置与选核说明共用）。
+    /// 强核说明（一句话版，设置与选核说明共用）。
     static let strongKernelNote =
-        "强核还在规划：候选方案要么许可证不合规（默认 GPL），"
-        + "要么维护弱且与 VLC 功能重叠、体积翻倍。接口已预留，"
-        + "条件成熟再接；现在自动双核 + 失败自动换核先保播得稳。"
+        "强核是 mpv（MPVKit LGPL 版）：ASS 特效字幕和杜比视界"
+        + "自动走强核，其余保持系统/VLC 双核省电；播失败会按"
+        + "系统核 → VLC 核 → 强核逐级自动换核接着播。"
 }
 
 // MARK: 格式覆盖说明
@@ -51,6 +51,7 @@ struct FormatCoverage: Equatable, Identifiable {
     var format: String
     var system: Bool
     var vlc: Bool
+    var strong: Bool = true
     var note: String
     var id: String { format }
 }
@@ -77,7 +78,8 @@ enum FormatCoverageTable {
 
     static var summaryText: String {
         rows.map { row in
-            let who = row.system && row.vlc ? "双核"
+            let who = row.system && row.vlc && row.strong ? "三核"
+                : row.vlc && row.strong ? "VLC/强核"
                 : row.vlc ? "VLC 核" : "系统核"
             return "\(row.format)：\(who)（\(row.note)）"
         }.joined(separator: "\n")
@@ -113,26 +115,46 @@ enum KernelFallbackPlanner {
     /// - 网络/未知：先同核退避重连；重连用尽且自动模式可换核时换核；
     ///   手动指定内核时不擅自换，放弃并提示手动换。
     /// attempt 从 0 起（第几次失败处理）。
+    /// 换核链：系统核 → VLC 核 → 强核 mpv，逐级兜底；
+    /// 已试过的核不再回头，避免三核之间无限循环。
+    static func nextKernel(current: PlaybackKernelChoice,
+                           tried: Set<PlaybackKernelChoice>)
+        -> PlaybackKernelChoice? {
+        let ordered: [PlaybackKernelChoice]
+        switch current {
+        case .system: ordered = [.vlc, .strong]
+        case .vlc: ordered = [.strong, .system]
+        case .strong: ordered = [.vlc, .system]
+        }
+        return ordered.first { !tried.contains($0) }
+    }
+
     static func nextAction(current: PlaybackKernelChoice,
                            preference: String,
                            failure: PlaybackFailureKind,
                            attempt: Int,
                            isLive: Bool,
-                           otherKernelCanPlay: Bool) -> KernelRecoveryAction {
-        let other: PlaybackKernelChoice = current == .vlc ? .system : .vlc
+                           otherKernelCanPlay: Bool,
+                           tried: Set<PlaybackKernelChoice> = [])
+        -> KernelRecoveryAction {
+        let other = nextKernel(current: current,
+                               tried: tried.union([current]))
+            ?? current
+        let canSwitch = otherKernelCanPlay && other != current
         let manual = preference == "av" || preference == "vlc"
+            || preference == "strong"
         if failure == .unsupported {
-            if otherKernelCanPlay && !manual {
+            if canSwitch && !manual {
                 return .switchKernel(
                     to: other,
                     message: "\(current.rawValue)播不了这个格式，已自动换\(other.rawValue)接着播。")
             }
-            if otherKernelCanPlay && manual {
+            if canSwitch && manual {
                 return .giveUp(
                     message: "你手动选的\(current.rawValue)播不了这个格式，点左上角换\(other.rawValue)试试。")
             }
             return .giveUp(
-                message: "这个格式两个内核都播不了，换一条线路或换个源试试。")
+                message: "这个格式三个内核都播不了，换一条线路或换个源试试。")
         }
         if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {
             let delay = ReconnectPolicy.delay(attempt: attempt)
@@ -142,7 +164,7 @@ enum KernelFallbackPlanner {
                     ? "直播断线了，正在自动重连…"
                     : "网络断了一下，正在自动重连并接着刚才的进度…")
         }
-        if otherKernelCanPlay && !manual {
+        if canSwitch && !manual {
             return .switchKernel(
                 to: other,
                 message: "重连几次没通，已自动换\(other.rawValue)试试。")
@@ -156,13 +178,14 @@ enum KernelFallbackPlanner {
     /// 另一核能不能播这个地址（换核前先问，避免换过去也播不了）。
     static func otherKernelCanPlay(urlString: String,
                                    current: PlaybackKernelChoice) -> Bool {
-        let ext = SmartKernel.pathExtension(of: urlString)
-        if current == .vlc {
-            // VLC 失败想换系统核：只有系统核主场格式才值得换。
+        // 换核链下一站是 VLC/强核时覆盖面广，基本都值得一试；
+        // 只有绕回系统核时才挑主场格式（其余它也播不了）。
+        let next = nextKernel(current: current, tried: [current])
+        if next == .system {
+            let ext = SmartKernel.pathExtension(of: urlString)
             return SmartKernel.systemExtensions.contains(ext)
                 || ext.isEmpty
         }
-        // 系统核失败换 VLC：VLC 覆盖面广，基本都值得一试。
         return true
     }
 }
