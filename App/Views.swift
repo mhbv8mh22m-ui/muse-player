@@ -29,9 +29,16 @@ enum Theme {
         }
     }
     /// 2.0 基调：白底简约（默认）；深色影院仍可在设置里选。
+    /// tvOS 例外：客厅暗光大屏走深色影院（白底刺眼、海报
+    /// 在黑底更出片），导航/列表/设置/助手统一深色玻璃，
+    /// 白底简约保留给 iPhone/iPad/Mac。
     static var isLight: Bool {
-        (UserDefaults.standard.string(forKey: "appearanceV2")
+        #if os(tvOS)
+        return false
+        #else
+        return (UserDefaults.standard.string(forKey: "appearanceV2")
             ?? "light") != "dark"
+        #endif
     }
     static var background: LinearGradient {
         if isLight {
@@ -1164,6 +1171,16 @@ struct DetailView: View {
     private var resume: Episode? { store.resumeEpisode(for: item) }
 
     var body: some View {
+        #if os(tvOS)
+        // 电视版详情：左海报右信息 + 线路 + 选集格子（TVHome.swift）。
+        TVDetailView(item: $item, loadingDetail: loadingDetail)
+            .task { await loadDetailIfNeeded() }
+        #else
+        phoneBody
+        #endif
+    }
+
+    private var phoneBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // 详情头图铺满屏幕宽度（2.0 大改，不再是内缩小卡）
@@ -1319,16 +1336,18 @@ struct DetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .task {
-            // Search results sometimes lack play URLs; fetch the full detail.
-            guard item.episodeGroups.isEmpty,
-                  let site = store.site(forKey: item.siteKey) else { return }
-            loadingDetail = true
-            if let full = try? await APIClient.detail(site: site, vodId: item.vodId) {
-                item = full
-            }
-            loadingDetail = false
+        .task { await loadDetailIfNeeded() }
+    }
+
+    /// Search results sometimes lack play URLs; fetch the full detail.
+    private func loadDetailIfNeeded() async {
+        guard item.episodeGroups.isEmpty,
+              let site = store.site(forKey: item.siteKey) else { return }
+        loadingDetail = true
+        if let full = try? await APIClient.detail(site: site, vodId: item.vodId) {
+            item = full
         }
+        loadingDetail = false
     }
 }
 

@@ -90,6 +90,14 @@ struct PlayerView: View {
     @State private var legibleGroup: AVMediaSelectionGroup?
     @State private var legibleOptions: [AVMediaSelectionOption] = []
     @State private var selectedLegibleName = ""
+    // tvOS 底部控制条：显示/自动隐藏 + 焦点落点
+    @State private var showSubtitleSheet = false
+    @State private var showMoreSheet = false
+    #if os(tvOS)
+    @State private var showTVControls = true
+    @State private var tvControlsHideTask: Task<Void, Never>?
+    @FocusState private var tvFocus: TVPlayerFocus?
+    #endif
 
     /// 2.0 智能选核：按格式/直播/协议自动选，并能说明为什么。
     private var kernelDecision: PlaybackKernelDecision {
@@ -111,11 +119,19 @@ struct PlayerView: View {
         content
             .overlay(alignment: .topLeading) { kernelBadge }
             .overlay(alignment: .top) { stallBannerView }
+            #if os(tvOS)
+            // 全屏沉浸：无导航栏，底部控制条浮在画面上，
+            // 6 秒无操作自动收起只剩细进度线。
+            .overlay(alignment: .bottom) { tvControlsOverlay }
+            .ignoresSafeArea()
+            .toolbar(.hidden, for: .navigationBar)
+            #else
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar { playerToolbar }
+            #endif
             .alert("加载弹幕", isPresented: $showDanmakuPrompt) {
                 TextField("弹幕地址（XML / JSON）", text: $danmakuURL)
                 Button("加载") { Task { await loadDanmaku() } }
@@ -137,6 +153,12 @@ struct PlayerView: View {
             }
             .sheet(isPresented: $showAudioTrackSheet) {
                 audioTrackSheet
+            }
+            .sheet(isPresented: $showSubtitleSheet) {
+                subtitleSheet
+            }
+            .sheet(isPresented: $showMoreSheet) {
+                moreSheet
             }
             .alert("播放核", isPresented: $showKernelInfo) {
                 if kernelDecision.choice != .system {
@@ -203,6 +225,9 @@ struct PlayerView: View {
             }
             .onAppear {
                 playbackToken = presence.beginPlayback()
+                #if os(tvOS)
+                pokeTVControls()
+                #endif
                 start()
                 syncPresence()
                 maybeWhisper(companionEmotion, force: true)
@@ -286,25 +311,12 @@ struct PlayerView: View {
         .overlay(alignment: .bottomTrailing) { companionOverlay }
         .overlay { seekHintView }
         #if os(tvOS)
-        // VLC 内核同样支持遥控：左右快退/快进、播放暂停键、
-        // 直播上下换台（此前只有系统核有，TV 上换核就失灵）。
+        // 外部核（VLC/强核）同样支持遥控与底部控制条：
+        // 方向键逻辑与系统核共用 handleTVMove。
         .focusable()
-        .onMoveCommand { direction in
-            switch direction {
-            case .left:
-                commandCenter.send(.seek(-10)); showSeekHint(-10)
-            case .right:
-                commandCenter.send(.seek(10)); showSeekHint(10)
-            case .up: if isLive { onLiveChannelStep?(-1) }
-            case .down: if isLive { onLiveChannelStep?(1) }
-            default: break
-            }
-        }
-        .onPlayPauseCommand {
-            commandCenter.send(vlcPlaying ? .pause : .resume)
-            vlcPlaying.toggle()
-            isPlaying = vlcPlaying
-        }
+        .focused($tvFocus, equals: .video)
+        .onMoveCommand { direction in handleTVMove(direction) }
+        .onPlayPauseCommand { togglePlayPauseTV() }
         #endif
         #else
         EmptyHint(title: "此格式需要 VLC / 强核",
@@ -331,27 +343,12 @@ struct PlayerView: View {
         .overlay(alignment: .bottom) { subtitleOverlay }
         .overlay { seekHintView }
         #if os(tvOS)
-        // Siri Remote: swipe/click left-right to seek ±10s,
-        // play/pause button toggles. AVPlayerViewController also
-        // handles the remote; these give visible feedback.
+        // Siri Remote：左右快退/快进、下键进底部控制条、
+        // 上键收起、播放暂停键切换（见 handleTVMove）。
         .focusable()
-        .onMoveCommand { direction in
-            switch direction {
-            case .left: seek(by: -10)
-            case .right: seek(by: 10)
-            case .up: if isLive { onLiveChannelStep?(-1) }
-            case .down: if isLive { onLiveChannelStep?(1) }
-            default: break
-            }
-        }
-        .onPlayPauseCommand {
-            if (player.rate) > 0 {
-                player.pause()
-            } else {
-                player.play()
-                player.rate = Float(rate)
-            }
-        }
+        .focused($tvFocus, equals: .video)
+        .onMoveCommand { direction in handleTVMove(direction) }
+        .onPlayPauseCommand { togglePlayPauseTV() }
         #endif
     }
 
@@ -751,6 +748,9 @@ struct PlayerView: View {
                 }
             }
             .padding(14)
+            #if os(tvOS)
+            .padding(.bottom, 190)
+            #endif
             .transition(.scale.combined(with: .opacity))
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.4)
@@ -800,7 +800,11 @@ struct PlayerView: View {
                 .background(.black.opacity(0.65),
                             in: RoundedRectangle(cornerRadius: 14))
                 .padding(.horizontal, 16)
+                #if os(tvOS)
+                .padding(.bottom, 230)
+                #else
                 .padding(.bottom, 56)
+                #endif
         }
     }
 
@@ -1062,9 +1066,10 @@ struct PlayerView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { onEnded?() }
         }
 
-        // Save VOD progress every 5 seconds.
+        // 每秒更新进度（电视底部进度条要顺滑）；
+        // 落盘仍每 5 秒一次（见下方节流）。
         timeObserver = avPlayer.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 5, preferredTimescale: 600),
+            forInterval: CMTime(seconds: 1, preferredTimescale: 600),
             queue: .main
         ) { time in
             Task { @MainActor in
@@ -1090,7 +1095,8 @@ struct PlayerView: View {
                 maybePreloadNext(position: time.seconds,
                                  duration: durationSeconds)
             }
-            guard let vodItem, let episode else { return }
+            guard let vodItem, let episode,
+                  Int(time.seconds) % 5 == 0 else { return }
             Task { @MainActor in
                 store.recordProgress(
                     item: vodItem, episode: episode,
@@ -1240,6 +1246,312 @@ struct PlayerView: View {
         guard let audioGroup, let item = player?.currentItem else { return }
         item.select(option, in: audioGroup)
         selectedAudioName = option.displayName
+    }
+
+
+    // MARK: - tvOS 底部控制条逻辑
+
+    #if os(tvOS)
+    @ViewBuilder
+    private var tvControlsOverlay: some View {
+        if showTVControls {
+            TVPlayerControlBar(
+                title: title,
+                isPlaying: isPlaying,
+                position: nowSeconds,
+                duration: durationSeconds,
+                rate: rate,
+                isLive: isLive,
+                focus: $tvFocus,
+                onPlayPause: { togglePlayPauseTV(); pokeTVControls() },
+                onSeek: { seekTV(by: $0); pokeTVControls() },
+                onRate: { value in
+                    rate = value
+                    if isPlaying { player?.rate = Float(value) }
+                    pokeTVControls()
+                },
+                onSubtitles: { showSubtitleSheet = true },
+                onAudio: { showAudioTrackSheet = true },
+                onMore: { showMoreSheet = true })
+            .transition(.move(edge: .bottom)
+                .combined(with: .opacity))
+        } else if !isLive, durationSeconds > 0 {
+            // 收起后只剩一条细进度线，不挡画面。
+            GeometryReader { geo in
+                Capsule().fill(Theme.amberGradient)
+                    .frame(width: geo.size.width
+                           * min(max(nowSeconds / durationSeconds,
+                                     0), 1),
+                           height: 5)
+            }
+            .frame(height: 5)
+            .padding(.horizontal, 64)
+            .padding(.bottom, 30)
+            .transition(.opacity)
+        }
+    }
+
+    /// 显示控制条并重置 6 秒自动收起（暂停时不收起）。
+    private func pokeTVControls() {
+        withAnimation(.easeOut(duration: 0.3)) {
+            showTVControls = true
+        }
+        tvControlsHideTask?.cancel()
+        tvControlsHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, isPlaying else { return }
+            withAnimation(.easeIn(duration: 0.3)) {
+                showTVControls = false
+            }
+            tvFocus = .video
+        }
+    }
+
+    /// 遥控方向键状态机（画面焦点时）：
+    /// 控制条收起：左右快退/快进，下键打开控制条并落到播放键，
+    /// 直播上下换台。控制条打开：左右/下进入控制条对应按钮，
+    /// 上键收起。直播下键优先换台，进控制条用右键。
+    private func handleTVMove(_ direction: MoveCommandDirection) {
+        if !showTVControls {
+            switch direction {
+            case .left: seekTV(by: -10)
+            case .right: seekTV(by: 10)
+            case .up:
+                if isLive { onLiveChannelStep?(-1); pokeTVControls() }
+            case .down:
+                if isLive {
+                    onLiveChannelStep?(1); pokeTVControls()
+                } else {
+                    pokeTVControls()
+                    tvFocus = .play
+                }
+            default: break
+            }
+            return
+        }
+        switch direction {
+        case .left: tvFocus = .back
+        case .right: tvFocus = .forward
+        case .down:
+            if isLive { onLiveChannelStep?(1) }
+            tvFocus = .play
+        case .up:
+            if isLive {
+                onLiveChannelStep?(-1)
+                pokeTVControls()
+            } else {
+                tvControlsHideTask?.cancel()
+                withAnimation(.easeIn(duration: 0.3)) {
+                    showTVControls = false
+                }
+                tvFocus = .video
+            }
+        default: break
+        }
+    }
+
+    private func togglePlayPauseTV() {
+        if useExternalKernel {
+            commandCenter.send(vlcPlaying ? .pause : .resume)
+            vlcPlaying.toggle()
+            isPlaying = vlcPlaying
+        } else if let player {
+            if player.rate > 0 {
+                player.pause()
+                isPlaying = false
+            } else {
+                player.play()
+                player.rate = Float(rate)
+                isPlaying = true
+            }
+        }
+        pokeTVControls()
+    }
+
+    private func seekTV(by seconds: Double) {
+        if useExternalKernel {
+            commandCenter.send(.seek(seconds))
+            showSeekHint(seconds)
+        } else {
+            seek(by: seconds)
+        }
+    }
+    #endif
+
+    /// 字幕面板（电视底部控制条「字幕」/工具栏共用逻辑）：
+    /// 填地址、在线搜索、内置轨道、偏移、关闭。
+    private var subtitleSheet: some View {
+        NavigationStack {
+            List {
+                Button {
+                    showSubtitleSheet = false
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.45) {
+                        showSubtitlePrompt = true
+                    }
+                } label: {
+                    Label("填字幕地址（.srt / .vtt）",
+                          systemImage: "link")
+                }
+                Button {
+                    showSubtitleSheet = false
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.45) {
+                        showSubtitleSearch = true
+                    }
+                } label: {
+                    Label("在线搜索字幕",
+                          systemImage: "magnifyingglass")
+                }
+                if useExternalKernel, vlcSubtitleTracks.count > 1 {
+                    Section("内置字幕轨") {
+                        ForEach(vlcSubtitleTracks) { track in
+                            Button {
+                                selectVLCTrack(track)
+                                showSubtitleSheet = false
+                            } label: {
+                                HStack {
+                                    Text(track.name)
+                                    Spacer()
+                                    if track.isSelected {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Theme.amber)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if !useExternalKernel,
+                          legibleOptions.count > 1 {
+                    Section("内置字幕轨") {
+                        ForEach(legibleOptions,
+                                id: \.displayName) { option in
+                            Button {
+                                selectLegible(option)
+                                showSubtitleSheet = false
+                            } label: {
+                                HStack {
+                                    Text(option.displayName)
+                                    Spacer()
+                                    if option.displayName
+                                        == selectedLegibleName {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Theme.amber)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !cues.isEmpty {
+                    Section("外挂字幕") {
+                        Button("字幕提前 0.5 秒") {
+                            subtitleOffset = max(
+                                -10, subtitleOffset - 0.5)
+                        }
+                        Button("字幕延后 0.5 秒") {
+                            subtitleOffset = min(
+                                10, subtitleOffset + 0.5)
+                        }
+                        if subtitleOffset != 0 {
+                            Button("字幕偏移归零") {
+                                subtitleOffset = 0
+                            }
+                        }
+                        Button(role: .destructive) {
+                            cues = []
+                            currentCue = ""
+                            showSubtitleSheet = false
+                        } label: {
+                            Label("关闭字幕",
+                                  systemImage: "captions.bubble")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("字幕")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showSubtitleSheet = false }
+                }
+            }
+        }
+    }
+
+    /// 更多面板：弹幕、陪看、播放核、上下集、直播换台。
+    private var moreSheet: some View {
+        NavigationStack {
+            List {
+                Button {
+                    showMoreSheet = false
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.45) {
+                        showDanmakuPrompt = true
+                    }
+                } label: {
+                    Label(danmaku.isEmpty ? "加载弹幕" : "弹幕已加载",
+                          systemImage: danmaku.isEmpty
+                              ? "text.bubble" : "text.bubble.fill")
+                }
+                Button {
+                    withAnimation { companion.toggle() }
+                    if !companion { whisperText = "" }
+                    syncPresence()
+                    showMoreSheet = false
+                } label: {
+                    Label(companion ? "退出陪看" : "叫 Muse 陪看",
+                          systemImage: "person.crop.circle")
+                }
+                Button {
+                    showMoreSheet = false
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.45) {
+                        showKernelInfo = true
+                    }
+                } label: {
+                    Label("播放核：\(kernelDecision.badgeText)",
+                          systemImage: "bolt.fill")
+                }
+                if onPrevious != nil {
+                    Button {
+                        showMoreSheet = false
+                        onPrevious?()
+                    } label: {
+                        Label("上一集",
+                              systemImage: "backward.end.fill")
+                    }
+                }
+                if onEnded != nil, !isLive {
+                    Button {
+                        showMoreSheet = false
+                        onEnded?()
+                    } label: {
+                        Label("下一集",
+                              systemImage: "forward.end.fill")
+                    }
+                }
+                if isLive {
+                    Button {
+                        showMoreSheet = false
+                        onLiveChannelStep?(-1)
+                    } label: {
+                        Label("上一频道", systemImage: "chevron.up")
+                    }
+                    Button {
+                        showMoreSheet = false
+                        onLiveChannelStep?(1)
+                    } label: {
+                        Label("下一频道", systemImage: "chevron.down")
+                    }
+                }
+            }
+            .navigationTitle("更多")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showMoreSheet = false }
+                }
+            }
+        }
     }
 
     private func stop() {

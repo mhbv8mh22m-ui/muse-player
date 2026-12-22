@@ -51,6 +51,16 @@ struct MuseApp: App {
     var body: some Scene {
         WindowGroup {
           ZStack {
+            #if os(tvOS)
+            // 电视版专属布局：左竖导航（可置顶/收起）+ 顶部
+            // 搜索时间 + 大 hero 海报墙（见 TVHome.swift），
+            // 不再把手机底栏套到电视上。
+            TVRootView()
+            .environmentObject(store)
+            .tint(Theme.amber)
+            .id(accentColor + appearance)
+            .preferredColorScheme(.dark)
+            #else
             TabView(selection: $selection) {
                 ForEach(tabs) { tab in
                     Group {
@@ -90,6 +100,7 @@ struct MuseApp: App {
             .preferredColorScheme(
                 appearance == "light" ? .light
                     : appearance == "auto" ? nil : .dark)
+            #endif
             if !showSplash && !hasSeenOnboarding {
                 // 首次打开（开场动画之后）：新手引导，可跳过；
                 // 设置 → 关于 → 重看新手引导 会把标记清掉再次显示。
