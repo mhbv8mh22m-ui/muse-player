@@ -10,7 +10,8 @@ done
 ASC_KEY_ID=$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]' | sed 's/^AuthKey_//; s/\.p8$//')
 ASC_ISSUER_ID=$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')
 TEAM_ID=$(printf %s "$TEAM_ID" | tr -d '[:space:]')
-echo "Key ID length: ${#ASC_KEY_ID}, Issuer length: ${#ASC_ISSUER_ID}, Team length: ${#TEAM_ID}"
+export ASC_KEY_ID ASC_ISSUER_ID TEAM_ID
+echo "::notice::Key ID length: ${#ASC_KEY_ID} (expect 10), Issuer length: ${#ASC_ISSUER_ID} (expect 36), Team length: ${#TEAM_ID} (expect 10)"
 xcodebuild -version
 mkdir -p ~/.appstoreconnect/private_keys
 # Accept the .p8 pasted either as real multiline text or with literal \n escapes
@@ -18,7 +19,42 @@ python3 -c "import os; k=os.environ['ASC_PRIVATE_KEY'].replace('\\n','\n'); open
 chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
 grep -q "BEGIN PRIVATE KEY" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 || { echo "::error::ASC_PRIVATE_KEY does not look like a .p8 private key"; exit 1; }
 openssl pkey -in ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -noout 2>/dev/null || { echo "::error::ASC_PRIVATE_KEY is not a valid EC private key (paste may be truncated)"; exit 1; }
-echo "Private key parses OK. If Apple still returns 401, the API key likely lacks Admin role or Key ID/Issuer do not match this .p8."
+echo "Private key parses OK."
+# Preflight: call the App Store Connect API with a JWT signed by this key.
+# 401 here = Key ID / Issuer / .p8 do not belong together (re-paste all three
+# from the same key). 200 here but Xcode 401 later = key role is not Admin
+# (automatic signing needs Admin; App Manager is not enough).
+python3 - <<'PYEOF'
+import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+kid, iss = os.environ['ASC_KEY_ID'], os.environ['ASC_ISSUER_ID']
+now = int(time.time())
+head = b64(json.dumps({"alg":"ES256","kid":kid,"typ":"JWT"}).encode())
+body = b64(json.dumps({"iss":iss,"iat":now,"exp":now+900,"aud":"appstoreconnect-v1"}).encode())
+msg = f"{head}.{body}".encode()
+key = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{kid}.p8")
+der = subprocess.run(['openssl','dgst','-sha256','-sign',key],input=msg,capture_output=True).stdout
+# DER ECDSA sig -> raw r||s
+assert der[0] == 0x30
+i = 2
+def read_int(d, i):
+    assert d[i] == 0x02
+    ln = d[i+1]; v = d[i+2:i+2+ln].lstrip(b'\x00').rjust(32, b'\x00')
+    return v, i+2+ln
+r, i = read_int(der, i); s, i = read_int(der, i)
+jwt = f"{head}.{body}.{b64(r+s)}"
+req = urllib.request.Request("https://api.appstoreconnect.apple.com/v1/apps?limit=1",
+                             headers={"Authorization": f"Bearer {jwt}"})
+try:
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        print(f"::notice::ASC API preflight HTTP {resp.status} - key ID/issuer/.p8 match. If Xcode still gets 401, this key is not Admin role.")
+except urllib.error.HTTPError as e:
+    detail = e.read().decode(errors='replace')[:300]
+    print(f"::error::ASC API preflight HTTP {e.code} - Key ID, Issuer ID and .p8 do not match each other. Re-copy ASC_KEY_ID and ASC_PRIVATE_KEY from the SAME newly generated Admin key (do not reuse the old key.txt). Apple said: {detail}")
+    sys.exit(1)
+except Exception as e:
+    print(f"::warning::ASC API preflight could not run ({e}); continuing to archive.")
+PYEOF
 python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
 python3 - <<'PYEOF'
 import json, subprocess, os
