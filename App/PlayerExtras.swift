@@ -123,8 +123,10 @@ struct PiPPlayerView: UIViewControllerRepresentable {
         #endif
         // 系统动态范围请求（较新系统才有此接口；旧系统靠
         // 逐帧元数据开关与文件型片源的色彩转换兼容）。
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, tvOS 26.0, *) {
+        // preferredDisplayDynamicRange 只有 iOS 有，tvOS 用上面的
+        // appliesPreferredDisplayCriteriaAutomatically（Xcode 26 编译实测）。
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
             switch AVPlaybackPreferences.dynamicRangeRequest {
             case .automatic:
                 controller.preferredDisplayDynamicRange = .automatic
