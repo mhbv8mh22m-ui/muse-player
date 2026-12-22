@@ -472,11 +472,12 @@ struct EmptyHint: View {
     }
 }
 
-// MARK: - Watch Now（2.0 白底简约首页）
+// MARK: - Watch Now（播放历史首页）
 //
-// 白底简约、大字体只留主字；大 ONE + 探头 Muse 做视觉钩子，
-// 大海报 + 海报主色轻染背景，「今晚看这个」一键定片开播，
-// 助手好奇入口紧随其后。换一部，背景轻染跟着换。
+// 真机反馈：撤掉大字字体区（ONE / 今晚看点不一样 / 现在观看），
+// 首页直接显示播放历史——顶部最近播放大海报沉浸式铺满，
+// 下方历史大海报墙；问 Muse / 今晚看这个只留紧凑入口。
+// 还没有历史时，顶部用今晚推荐大海报兜底，不留空白大字区。
 
 struct NowView: View {
     @EnvironmentObject private var store: Store
@@ -488,6 +489,18 @@ struct NowView: View {
     @State private var loadingMoreCatalog = false
     @State private var catalogExhausted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 最近播放：历史第一条（Store 保证最新在前）。
+    private var recentEntry: HistoryEntry? { store.history.first }
+
+    /// 历史海报墙：同片只留最新一条，顶部那部不在墙里重复。
+    private var historyWallEntries: [HistoryEntry] {
+        var seen = Set<String>()
+        let deduped = store.history.filter {
+            seen.insert($0.item.title).inserted
+        }
+        return Array(deduped.dropFirst())
+    }
 
     /// 候选：收藏 + 历史优先，不够时补第一个源的首页片单。
     private var candidates: [VodItem] {
@@ -519,64 +532,48 @@ struct NowView: View {
         return picks[heroIndex % picks.count]
     }
 
+    /// 顶部大海报：有历史用最近播放，没有用今晚推荐。
+    private var heroItem: VodItem? {
+        recentEntry?.item ?? featured?.item
+    }
+
     private var ambience: PosterRGB {
         (palette ?? PosterRGB.fallback(
-            forTitle: featured?.item.title ?? "Muse One")).ambience
+            forTitle: heroItem?.title ?? "Muse One")).ambience
+    }
+
+    private var heroHeight: CGFloat {
+        #if os(macOS)
+        return 420
+        #else
+        return 480
+        #endif
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    heroSection
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    topHero
+                    compactEntries
+                        .padding(.horizontal, 6)
 
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
                             title: "还没有订阅",
                             message: "去「设置」导入你自己的 TVBox 订阅或直播列表，Muse One 本身不提供任何内容。"
                         )
+                        .padding(.horizontal, 6)
                     }
 
-                    if !store.history.isEmpty {
-                        sectionTitle("继续观看")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 8) {
-                                ForEach(store.history) { entry in
-                                    NavigationLink {
-                                        PlayerView(
-                                            title: "\(entry.item.title) · \(entry.episodeTitle)",
-                                            urlString: entry.episodeURL,
-                                            vodItem: entry.item,
-                                            episode: Episode(
-                                                sourceName: "",
-                                                title: entry.episodeTitle,
-                                                urlString: entry.episodeURL
-                                            )
-                                        )
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            PosterCard(item: entry.item)
-                                                .frame(width: 164)
-                                            Text(entry.episodeTitle)
-                                                .font(.subheadline)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                            if entry.positionSeconds > 5 {
-                                                HStack(spacing: 4) {
-                                                    Image(systemName: "play.fill")
-                                                        .font(.caption)
-                                                    Text("看到 \(Int(entry.positionSeconds) / 60):\(String(format: "%02d", Int(entry.positionSeconds) % 60))")
-                                                        .font(.caption)
-                                                }
-                                                .foregroundStyle(Theme.amber)
-                                            }
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                    if !historyWallEntries.isEmpty {
+                        sectionTitle("播放历史")
+                        LazyVGrid(columns: posterColumns, spacing: 6) {
+                            ForEach(historyWallEntries) { entry in
+                                historyCard(entry)
                             }
-                            .padding(.horizontal, 6)
                         }
+                        .padding(.horizontal, 6)
                     }
 
                     if !store.favorites.isEmpty {
@@ -657,21 +654,31 @@ struct NowView: View {
                         .padding(.horizontal, 6)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.bottom, 8)
             }
+            #if os(iOS)
+            // 顶部大海报贴顶铺满，连状态栏下一起填，不留大字区
+            .ignoresSafeArea(.container, edges: .top)
+            #endif
             .background { ambienceBackground }
-            .navigationTitle("现在观看")
-            .task(id: featured?.item.id) {
+            .navigationTitle("现在播放")
+            #if os(iOS)
+            // 不要标题栏：最近播放海报直接占满上部
+            .toolbar(.hidden, for: .navigationBar)
+            #elseif !os(macOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .task(id: heroItem?.id) {
                 palette = await PosterPalette.load(
-                    urlString: featured?.item.pic)
+                    urlString: heroItem?.pic)
             }
             .task {
                 // 海报墙自动加载第一批（也补今晚候选），不用手动触发。
                 await loadMoreCatalog()
             }
             .task {
-                // 「今晚看这个」自动轮播：每 6 秒换一部，
-                // 减少动态效果时不自动换。
+                // 今晚推荐自动轮播：每 6 秒换一部（无历史时
+                // 顶部大海报跟着换），减少动态效果时不自动换。
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(6))
                     guard !reduceMotion, tonightPicks.count > 1 else {
@@ -685,8 +692,8 @@ struct NowView: View {
         }
     }
 
-    /// 白底 + 海报主色轻染：顶部一层淡淡的海报色，往下回到纯白，
-    /// 换一部颜色跟着换，但始终清爽、大字清楚。
+    /// 白底 + 海报主色轻染：海报下方一层淡淡的海报色，
+    /// 往下回到纯白，始终清爽。
     private var ambienceBackground: some View {
         ZStack {
             Color.white
@@ -705,204 +712,259 @@ struct NowView: View {
         .animation(.easeInOut(duration: 0.7), value: ambience)
     }
 
-    /// 视觉钩子：大 ONE + 从 O 后探头的 Muse + 一句好奇话。
-    /// 只留主字，第一眼就知道这不是普通播放器。
-    private var oneHeader: some View {
-        HStack(alignment: .center, spacing: 14) {
-            ZStack(alignment: .topTrailing) {
-                Text("ONE")
-                    .font(.system(size: 44, weight: .black,
-                                  design: .rounded))
-                    .foregroundStyle(.black)
-                    .kerning(1)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                AvatarVideoView(fixedMood: MuseMood.playing.rawValue)
-                    .frame(width: 32, height: 32)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(
-                        Theme.amber, lineWidth: 2.5))
-                    .shadow(color: Theme.amber.opacity(0.45), radius: 8)
-                    .offset(x: 12, y: -10)
-                    .rotationEffect(.degrees(8))
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("今晚，看点不一样的？")
-                    .font(.title3.bold())
-                    .foregroundStyle(.black)
-                Text("Muse 陪你挑、陪你看")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-    }
-
-    /// 助手优势入口：好奇 chips 点进去直接开聊（自动发送）。
-    private var assistantHook: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
-                    .frame(width: 40, height: 40)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(
-                        Theme.amber.opacity(0.8), lineWidth: 2))
-                Text("问 Muse")
-                    .font(.title3.bold())
-                    .foregroundStyle(.black)
-                Spacer()
-                NavigationLink {
-                    AIChatView().environmentObject(store)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(["今晚看什么", "四个人聚会两小时想笑一下",
-                             "前情回顾", "你记得我什么"], id: \.self) { chip in
-                        NavigationLink {
-                            AIChatView(initialPrompt: chip)
-                                .environmentObject(store)
-                        } label: {
-                            Text(chip)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(Color.black.opacity(0.04),
-                                            in: Capsule())
-                                .overlay(Capsule().strokeBorder(
-                                    Theme.amber.opacity(0.55)))
-                        }
-                        .buttonStyle(.droplet)
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .background(Color.white,
-                    in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22)
-            .strokeBorder(Color.black.opacity(0.06)))
-        .shadow(color: .black.opacity(0.07), radius: 14, y: 6)
-        .padding(.horizontal, 6)
-    }
-
+    /// 顶部沉浸式大海报：最近播放（点按续播），
+    /// 没有历史时是今晚推荐（点按开播）。
     @ViewBuilder
-    private var heroSection: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            oneHeader
-            if let pick = featured {
-                VStack(alignment: .leading, spacing: 14) {
-                    ZStack(alignment: .bottomLeading) {
-                        if let pic = pick.item.pic,
-                           let picURL = URL(string: pic) {
-                            CachedPosterImage(url: picURL, maxPixel: 1100) { image in
-                                image.resizable()
-                                    .aspectRatio(16 / 10, contentMode: .fill)
-                            } placeholder: {
-                                ambience.scaled(1.7).color.opacity(0.35)
-                                    .aspectRatio(16 / 10, contentMode: .fill)
-                            }
-                        } else {
-                            LinearGradient(
-                                colors: [ambience.scaled(1.7).color,
-                                         ambience.scaled(1.1).color],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing)
-                                .aspectRatio(16 / 10, contentMode: .fill)
-                        }
-                        Text("今晚看这个")
+    private var topHero: some View {
+        if let entry = recentEntry {
+            NavigationLink {
+                playerDestination(entry)
+            } label: {
+                heroPoster(
+                    item: entry.item,
+                    badge: "最近播放",
+                    subtitle: historySubtitle(entry),
+                    actionTitle: "继续播放")
+            }
+            .buttonStyle(.plain)
+        } else if let pick = featured {
+            NavigationLink {
+                tonightDestination(pick.item)
+            } label: {
+                heroPoster(
+                    item: pick.item,
+                    badge: "今晚看这个",
+                    subtitle: TonightPick.reasonText(pick),
+                    actionTitle: "今晚看这个")
+            }
+            .buttonStyle(.plain)
+        } else {
+            // 还没订阅也没有历史：暖色大海报占位，不留大字区
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(
+                    colors: [ambience.scaled(1.7).color,
+                             ambience.scaled(1.1).color],
+                    startPoint: .topLeading, endPoint: .bottomTrailing)
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.title.bold())
+                        .foregroundStyle(.white)
+                    Text("导入订阅后，最近播放的大海报会出现在这里")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                }
+                .padding(16)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .clipped()
+        }
+    }
+
+    private func heroPoster(item: VodItem, badge: String,
+                            subtitle: String,
+                            actionTitle: String) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            if let pic = item.pic, let picURL = URL(string: pic) {
+                CachedPosterImage(url: picURL, maxPixel: 1100) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    LinearGradient(
+                        colors: [ambience.scaled(1.7).color,
+                                 ambience.scaled(1.1).color],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: heroHeight)
+                .clipped()
+            } else {
+                LinearGradient(
+                    colors: [ambience.scaled(1.7).color,
+                             ambience.scaled(1.1).color],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: heroHeight)
+            }
+            LinearGradient(colors: [.clear, .black.opacity(0.82)],
+                           startPoint: .center, endPoint: .bottom)
+            // 顶部压暗：状态栏浮在海报上也看得清
+            LinearGradient(colors: [.black.opacity(0.45), .clear],
+                           startPoint: .top, endPoint: .center)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(badge)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Theme.amberGradient, in: Capsule())
+                Text(item.title)
+                    .font(.title.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(2)
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill")
+                    Text(actionTitle).fontWeight(.bold)
+                }
+                .font(.headline)
+                .foregroundStyle(.black)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(Theme.amberGradient, in: Capsule())
+                .shadow(color: Theme.amber.opacity(0.4), radius: 10)
+            }
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: heroHeight)
+        .clipped()
+        .animation(.easeInOut(duration: 0.5), value: item.id)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(badge)，\(item.title)，\(subtitle)")
+    }
+
+    /// 紧凑入口：问 Muse / 今晚看这个并排小卡，
+    /// 不再占一整块大字区。
+    private var compactEntries: some View {
+        HStack(spacing: 10) {
+            NavigationLink {
+                AIChatView().environmentObject(store)
+            } label: {
+                HStack(spacing: 10) {
+                    AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                        .frame(width: 36, height: 36)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(
+                            Theme.amber.opacity(0.8), lineWidth: 2))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("问 Muse")
                             .font(.headline)
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Theme.amberGradient, in: Capsule())
-                            .padding(16)
-                    }
-                    .clipped()
-                    .shadow(color: ambience.color.opacity(0.35),
-                            radius: 22, y: 10)
-                    .animation(.easeInOut(duration: 0.5),
-                               value: pick.item.id)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(pick.item.title)
-                            .font(.largeTitle.bold())
-                            .foregroundStyle(.black)
-                            .lineLimit(2)
-                        Text(TonightPick.reasonText(pick))
-                            .font(.body)
+                        Text("今晚看什么")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white,
+                            in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18)
+                    .strokeBorder(Color.black.opacity(0.06)))
+                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+            }
+            .buttonStyle(.droplet)
 
-                    HStack(spacing: 12) {
-                        NavigationLink {
-                            tonightDestination(pick.item)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "play.fill")
-                                Text("今晚看这个").fontWeight(.bold)
+            if let pick = featured {
+                HStack(spacing: 10) {
+                    NavigationLink {
+                        tonightDestination(pick.item)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles")
+                                .font(.title3)
+                                .foregroundStyle(Theme.amber)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("今晚看这个")
+                                    .font(.headline)
+                                    .foregroundStyle(.black)
+                                Text(pick.item.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            .font(.title3)
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 15)
-                            .background(Theme.amberGradient,
-                                        in: RoundedRectangle(cornerRadius: 16))
-                            .shadow(color: Theme.amber.opacity(0.4),
-                                    radius: 12)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if tonightPicks.count > 1 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.45)) {
+                                heroIndex += 1
+                            }
+                        } label: {
+                            Image(systemName:
+                                "arrow.triangle.2.circlepath")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                                .padding(6)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.droplet)
-
-                        if tonightPicks.count > 1 {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.45)) {
-                                    heroIndex += 1
-                                }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName:
-                                        "arrow.triangle.2.circlepath")
-                                    Text("换一部").fontWeight(.semibold)
-                                }
-                                .font(.title3)
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 15)
-                                .background(Color.white,
-                                            in: RoundedRectangle(
-                                                cornerRadius: 16))
-                                .overlay(RoundedRectangle(cornerRadius: 16)
-                                    .strokeBorder(
-                                        Color.black.opacity(0.12)))
-                            }
-                            .buttonStyle(.droplet)
-                        }
+                        .accessibilityLabel("换一部")
                     }
-                    .padding(.horizontal, 12)
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("今晚看这个")
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(.black)
-                    Text("收藏或看过几部之后，我结合你的偏好替你定今晚这一部。")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white,
+                            in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18)
+                    .strokeBorder(Theme.amber.opacity(0.45)))
+                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
             }
-            assistantHook
         }
+    }
+
+    /// 历史大海报卡：大图 + 集名/进度，点按续播，长按删除。
+    private func historyCard(_ entry: HistoryEntry) -> some View {
+        NavigationLink {
+            playerDestination(entry)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                PosterCard(item: entry.item)
+                Text(historySubtitle(entry))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
+                    .padding(.horizontal, 2)
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                store.removeHistory(entry)
+            } label: {
+                Label("删除这条历史", systemImage: "trash")
+            }
+        }
+    }
+
+    private func historySubtitle(_ entry: HistoryEntry) -> String {
+        var parts = [entry.episodeTitle]
+        if entry.positionSeconds > 5 {
+            let total = Int(entry.positionSeconds)
+            parts.append("看到 \(total / 60):\(String(format: "%02d", total % 60))")
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func playerDestination(_ entry: HistoryEntry) -> some View {
+        PlayerView(
+            title: "\(entry.item.title) · \(entry.episodeTitle)",
+            urlString: entry.episodeURL,
+            vodItem: entry.item,
+            episode: Episode(
+                sourceName: "",
+                title: entry.episodeTitle,
+                urlString: entry.episodeURL
+            )
+        )
     }
 
     /// 一键开播：有剧集直达播放，没有先去详情补拉选集。
@@ -948,10 +1010,11 @@ struct NowView: View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 3)
                 .fill(Theme.amberGradient)
-                .frame(width: 6, height: 30)
-            Text(text).font(.title2.weight(.black))
+                .frame(width: 5, height: 22)
+            Text(text).font(.headline.weight(.black))
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
     }
 }
 
