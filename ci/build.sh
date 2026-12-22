@@ -34,6 +34,11 @@ for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/*.imagestack/*.i
 import subprocess as sp
 for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/App Icon - Small.imagestack/*.imagestacklayer/Content.imageset/tv-icon.jpg'):
     sp.run(['sips','-z','240','400',layer,'--out',layer],check=True,capture_output=True)
+for _name,_w in [('Top Shelf Image.imageset',1920),('Top Shelf Image Wide.imageset',2320)]:
+    _p='App/Assets.xcassets/AppIcon.brandassets/'+_name+'/top-shelf.jpg'
+    open(_p,'wb').write(tv)
+    sp.run(['sips','-z',str(int(_w*768/1280)),str(_w),_p,'--out',_p],check=True,capture_output=True)
+    sp.run(['sips','--cropToHeightWidth','720',str(_w),_p,'--out',_p],check=True,capture_output=True)
 print('logo restored')
 PYEOF
 brew install xcodegen >/dev/null 2>&1 || brew install xcodegen
