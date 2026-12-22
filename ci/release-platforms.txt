@@ -1,0 +1,5 @@
+# Which platform(s) ci/release.sh builds/uploads on the next
+# "Release to TestFlight" run: ios | tvos | both
+# Current: iOS only (single-platform release, tvOS skipped).
+# Change to "both" (and push) to resume iOS + tvOS together.
+ios

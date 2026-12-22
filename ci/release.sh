@@ -1,6 +1,12 @@
 #!/bin/bash
-# Archive iOS + tvOS and upload to TestFlight using App Store Connect API key.
+# Archive iOS and/or tvOS and upload to TestFlight using App Store Connect API key.
 # Required env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (contents of .p8), TEAM_ID
+# Platform selection (single-platform release, e.g. iOS only):
+#   1. RELEASE_PLATFORMS env var if set (ios | tvos | both | ios,tvos), else
+#   2. first non-comment token of ci/release-platforms.txt, else
+#   3. both.
+# The flag file lets a single-platform run be chosen by a normal push,
+# without editing .github/workflows/release.yml (which Muse cannot push).
 set -eu
 for v in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY TEAM_ID; do
   eval "val=\${$v:-}"
@@ -12,6 +18,24 @@ ASC_ISSUER_ID=$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')
 TEAM_ID=$(printf %s "$TEAM_ID" | tr -d '[:space:]')
 export ASC_KEY_ID ASC_ISSUER_ID TEAM_ID
 echo "Key ID length: ${#ASC_KEY_ID} (expect 10), Issuer length: ${#ASC_ISSUER_ID} (expect 36), Team length: ${#TEAM_ID} (expect 10)"
+# --- Platform selection: ios only / tvos only / both (see header) ---
+RELEASE_PLATFORMS_RAW="${RELEASE_PLATFORMS:-}"
+if [ -z "$RELEASE_PLATFORMS_RAW" ] && [ -f ci/release-platforms.txt ]; then
+  RELEASE_PLATFORMS_RAW=$(grep -v '^[[:space:]]*#' ci/release-platforms.txt | grep -v '^[[:space:]]*$' | head -1 || true)
+fi
+RELEASE_PLATFORMS_RESOLVED=$(printf %s "${RELEASE_PLATFORMS_RAW:-both}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+case "$RELEASE_PLATFORMS_RESOLVED" in
+  ios)        SCHEME_LIST="Muse-iOS|generic/platform=iOS"; PLATFORMS_CSV="IOS"; PLATFORMS_LABEL="iOS" ;;
+  tvos)       SCHEME_LIST="Muse-tvOS|generic/platform=tvOS"; PLATFORMS_CSV="TV_OS"; PLATFORMS_LABEL="tvOS" ;;
+  both|all|ios,tvos|tvos,ios)
+              RELEASE_PLATFORMS_RESOLVED="both"
+              SCHEME_LIST="Muse-iOS|generic/platform=iOS Muse-tvOS|generic/platform=tvOS"
+              PLATFORMS_CSV="IOS,TV_OS"; PLATFORMS_LABEL="iOS + tvOS" ;;
+  *) echo "::error::RELEASE_PLATFORMS='$RELEASE_PLATFORMS_RAW' invalid; use ios, tvos or both (env var or ci/release-platforms.txt)"; exit 1 ;;
+esac
+export RELEASE_PLATFORMS_RESOLVED PLATFORMS_CSV PLATFORMS_LABEL
+echo "::notice::RELEASE platforms=$RELEASE_PLATFORMS_RESOLVED ($PLATFORMS_LABEL)"
+echo "- Release platforms: $PLATFORMS_LABEL" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 # App Store Connect requires apps built with the iOS 26 SDK (Xcode 26+).
 # The macos-15 runner defaults to Xcode 16.4 but also has Xcode 26.x
 # installed; select the newest 26.x explicitly.
@@ -124,6 +148,13 @@ try:
         ('PROFILE_WIDGET', 'Muse One Widget App Store', 'IOS_APP_STORE',  widget_bid),
         ('PROFILE_TVOS',   'Muse One tvOS App Store',   'TVOS_APP_STORE', main_bid),
     ]
+    # Single-platform release: only create profiles for the platform(s)
+    # being built (iOS-only must not churn tvOS profiles, and vice versa).
+    _sel = os.environ.get('RELEASE_PLATFORMS_RESOLVED', 'both')
+    if _sel == 'ios':
+        PROFILES = [p for p in PROFILES if p[2] == 'IOS_APP_STORE']
+    elif _sel == 'tvos':
+        PROFILES = [p for p in PROFILES if p[2] == 'TVOS_APP_STORE']
     # Delete same-named old profiles so recreation is idempotent
     existing = get_all('/profiles?filter[profileType]=IOS_APP_STORE,TVOS_APP_STORE&limit=200')
     our_names = {p[1] for p in PROFILES}
@@ -309,7 +340,9 @@ xcodegen generate
 # API-created manual profiles (which lack beta-reports-active).
 rm -f "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision       "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision 2>/dev/null || true
 AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
-for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS"; do
+# SCHEME_LIST is space-separated scheme|destination pairs (platform selection
+# at the top); word splitting here is intentional.
+for scheme_dest in $SCHEME_LIST; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
   echo "=== Archiving $scheme (unsigned; signed at export) ==="
   if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
@@ -427,7 +460,7 @@ PLIST
   upload_ipa "$(cat /tmp/current-ipa-path)" || exit 65
   echo "::warning::$scheme uploaded with MANUAL signing fallback (cloud signing failed)"
 done
-echo "ALL UPLOADED - now adding builds to the internal TestFlight group automatically"
+echo "ALL UPLOADED ($PLATFORMS_LABEL) - now adding build(s) to the internal TestFlight group automatically"
 # --- Add the new builds to the internal test group via ASC API --------------
 # Uploading alone does not make a build installable: it must belong to a
 # TestFlight group, which used to be a manual App Store Connect step (and a
@@ -436,9 +469,9 @@ echo "ALL UPLOADED - now adding builds to the internal TestFlight group automati
 #   1. find the internal group (default name below, TF_INTERNAL_GROUP to
 #      override; falls back to the only internal group if the name differs),
 #   2. set hasAccessToAllBuilds so future builds are available automatically,
-#   3. wait for this run's iOS + tvOS builds to finish processing (VALID),
+#   3. wait for this run's selected-platform build(s) to finish processing (VALID),
 #      fixing export compliance if Apple still asks,
-#   4. explicitly add both builds to the group (skipping ones already in).
+#   4. explicitly add the selected build(s) to the group (skipping ones already in).
 python3 - <<'PYEOF'
 import base64, json, os, subprocess, sys, time
 import urllib.request, urllib.error, urllib.parse
@@ -448,7 +481,10 @@ BUNDLE_ID = "com.liujie.muse.player"
 GROUP_NAME = os.environ.get("TF_INTERNAL_GROUP", "缪斯群")
 BUILD_NUMBER = os.environ["BUILD_NUMBER"]
 WAIT_MINUTES = int(os.environ.get("TF_WAIT_MINUTES", "45"))
-PLATFORMS = ("IOS", "TV_OS")
+# Only wait for / add the platform(s) this run actually uploaded
+# (iOS-only run must not wait 45 min for a tvOS build that was never sent).
+PLATFORMS = tuple(p for p in os.environ.get("PLATFORMS_CSV", "IOS,TV_OS").split(",") if p)
+PLATFORMS_LABEL = os.environ.get("PLATFORMS_LABEL", "iOS + tvOS")
 kid, iss = os.environ['ASC_KEY_ID'], os.environ['ASC_ISSUER_ID']
 key_path = os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{kid}.p8")
 
@@ -559,7 +595,7 @@ try:
             print(f"::warning::could not enable hasAccessToAllBuilds for "
                   f"'{g['attributes'].get('name')}': {e}")
 
-    # Wait for this run's builds (same build number, iOS + tvOS) to process.
+    # Wait for this run's builds (same build number, selected platforms) to process.
     deadline = time.time() + WAIT_MINUTES * 60
     builds, last_states, started = {}, None, time.time()
     while True:
@@ -617,7 +653,7 @@ try:
             except ASCError as e:
                 print(f"::warning::{platform} export compliance update failed: {e}")
 
-    # Explicitly add both builds to every internal group (idempotent).
+    # Explicitly add the selected build(s) to every internal group (idempotent).
     for g in target_groups:
         gid, gname = g['id'], g['attributes'].get('name')
         existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
@@ -641,9 +677,9 @@ try:
                           "hasAccessToAllBuilds covers it")
                 else:
                     fail(f"{platform} build {BUILD_NUMBER} could not be added to '{gname}': {e}")
-    print(f"::notice::build {BUILD_NUMBER} (iOS + tvOS) is in internal group '{group_name}' - "
+    print(f"::notice::build {BUILD_NUMBER} ({PLATFORMS_LABEL}) is in internal group '{group_name}' - "
           "install/update from TestFlight, no manual step needed")
 except ASCError as e:
     fail(f"adding build {BUILD_NUMBER} to internal group failed: {e}")
 PYEOF
-echo "DONE - iOS + tvOS uploaded and added to the internal TestFlight group"
+echo "DONE - $PLATFORMS_LABEL uploaded and added to the internal TestFlight group"
