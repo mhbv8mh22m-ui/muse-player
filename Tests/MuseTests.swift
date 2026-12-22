@@ -763,17 +763,16 @@ extension MuseTests {
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 9), 15)
         XCTAssertGreaterThan(ReconnectPolicy.maxAttempts(isLive: true),
                              ReconnectPolicy.maxAttempts(isLive: false))
-        // 三级换核链：VLC 失败先换强核（覆盖广），强核再失败
-        // 才绕回系统核且只挑主场格式；试过的核不回头防循环。
-        XCTAssertTrue(KernelFallbackPlanner.otherKernelCanPlay(
+        // 强核停用期间换核链只走系统/VLC 双核：VLC 失败且系统核
+        // 已试过就不再换到未链接的强核。
+        XCTAssertFalse(KernelFallbackPlanner.otherKernelCanPlay(
             urlString: "https://x.test/a.mkv", current: .vlc))
-        if case .switchKernel(let to, _) =
+        if case .giveUp =
             KernelFallbackPlanner.nextAction(
                 current: .vlc, preference: "auto",
                 failure: .unsupported, attempt: 0, isLive: false,
                 otherKernelCanPlay: true, tried: [.system]) {
-            XCTAssertEqual(to, .strong)
-        } else { XCTFail("VLC 播不了应自动换强核") }
+        } else { XCTFail("强核停用时 VLC 播不了不应换强核") }
         XCTAssertEqual(KernelFallbackPlanner.nextKernel(
             current: .strong, tried: [.system, .vlc, .strong]), nil)
         if case .giveUp = KernelFallbackPlanner.nextAction(
@@ -833,26 +832,21 @@ extension MuseTests {
             isLiveHint: true).isLive, true)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mp4").isLive, false)
-        // 强核已接入（mpv/MPVKit LGPL）：手动选强核真走强核；
-        // Mac 版未链接 MPVKit，如实回退自动（与 VLC 核同范围）。
+        // 强核 mpv/MPVKit 暂时停用：手动选强核、ASS、杜比视界
+        // 都回退自动选核（mkv 走 VLC），不进未链接的占位播放器。
         let strong = SmartKernel.decide(
             urlString: "https://x.test/a.mkv", preference: "strong")
-        #if os(macOS)
         XCTAssertEqual(strong.choice, .vlc)
-        #else
-        XCTAssertEqual(strong.choice, .strong)
-        // ASS 特效字幕 / 杜比视界自动走强核，其余格式不抢。
         XCTAssertEqual(SmartKernel.decide(
-            urlString: "https://x.test/a.mkv?sub=b.ass").choice, .strong)
+            urlString: "https://x.test/a.mkv?sub=b.ass").choice, .vlc)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/Movie.Dolby.Vision.mkv").choice,
-            .strong)
+            .vlc)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mkv").choice, .vlc)
-        #endif
         XCTAssertEqual(
             PlaybackKernelRegistry.descriptor(id: "strong")?.isAvailable,
-            true)
+            false)
         XCTAssertEqual(
             PlaybackKernelRegistry.descriptor(id: "vlc")?.isAvailable,
             true)
