@@ -303,9 +303,13 @@ for _name,_w in [('Top Shelf Image.imageset',1920),('Top Shelf Image Wide.images
         subprocess.run(['sips','--cropToHeightWidth',str(720*_scale),str(_sw),_p,'--out',_p],check=True,capture_output=True)
 print('assets restored')
 PYEOF
+set -o pipefail
 ls assets/splash-[0-9]*.b64 | sort -V | xargs cat | base64 -d > App/splash.mp4
 ls assets/splash-tv-*.b64 | sort -V | xargs cat | base64 -d > App/splash-tv.mp4
+set +o pipefail
+[ -s App/splash.mp4 ] && [ -s App/splash-tv.mp4 ] || { echo "::error::splash asset restore produced empty file"; exit 1; }
 brew install xcodegen >/dev/null 2>&1 || true
+command -v xcodegen >/dev/null || { echo "::error::xcodegen unavailable"; exit 1; }
 # Inject team id and a unique build number (TestFlight rejects duplicate builds)
 sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.yml
 # Unique, ever-increasing build number (TestFlight rejects duplicates).
@@ -313,6 +317,8 @@ sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.y
 BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1}))
 export BUILD_NUMBER
 sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
+grep -q "DEVELOPMENT_TEAM: \"$TEAM_ID\"" project.yml || { echo "::error::TEAM_ID injection into project.yml failed"; exit 1; }
+grep -q "CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"" project.yml || { echo "::error::build number injection into project.yml failed"; exit 1; }
 echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $TEAM_ID"
 
 # Signing strategy (changed after builds 114-116 uploaded VALID but
@@ -377,7 +383,7 @@ for scheme_dest in $SCHEME_LIST; do
     IPA=$(find "$1" -maxdepth 1 -name '*.ipa' | head -1)
     if [ -z "$IPA" ]; then echo "::error::$scheme $2 export produced no IPA"; return 1; fi
     rm -rf /tmp/inspect-app && mkdir -p /tmp/inspect-app
-    (cd /tmp/inspect-app && unzip -q "$IPA" 2>/dev/null || true)
+    (cd /tmp/inspect-app && unzip -q "$IPA") || { echo "::error::$scheme IPA unzip failed"; return 1; }
     APPDIR=$(find /tmp/inspect-app/Payload -maxdepth 1 -name '*.app' | head -1)
     BETA="unknown"; PROFILE_NAME="unknown"; SIGNER="unknown"
     if [ -n "$APPDIR" ] && [ -f "$APPDIR/embedded.mobileprovision" ]; then
@@ -389,13 +395,27 @@ for scheme_dest in $SCHEME_LIST; do
     echo "::notice::$scheme SIGNING $2 signer=[$SIGNER] profile=[$PROFILE_NAME] beta-reports-active=$BETA"
     echo "- $scheme $2 signer=[$SIGNER] profile=[$PROFILE_NAME] beta-reports-active=$BETA" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     if [ "$BETA" != "true" ]; then
-      echo "::warning::$scheme $2 IPA beta-reports-active=$BETA (expected true); TestFlight install may fail"
+      echo "::error::$scheme $2 IPA beta-reports-active=$BETA (expected true); refusing to upload an uninstallable build"
+      return 1
     fi
     echo "$IPA" > /tmp/current-ipa-path
   }
   upload_ipa() { # $1=ipa ; altool exit code alone is unreliable (false-green
     # runs #18/#21: exit 0 but build never appeared in ASC). Require an
     # explicit success phrase and fail on any ERROR/ITMS line.
+    echo "=== Validating $1 via altool ($ALTOOL_TYPE) ==="
+    set +e
+    xcrun altool --validate-app -f "$1" -t "$ALTOOL_TYPE" \
+        --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > "/tmp/$scheme-validate.log" 2>&1
+    VAL_RC=$?
+    set -e
+    tail -20 "/tmp/$scheme-validate.log"
+    if [ "$VAL_RC" -ne 0 ] || grep -qiE "ERROR|ITMS-[0-9]+" "/tmp/$scheme-validate.log"; then
+      grep -iE "ERROR|ITMS" "/tmp/$scheme-validate.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme validate: $line"; done
+      echo "::error::$scheme altool validation failed (rc=$VAL_RC); not uploading"
+      return 1
+    fi
+    echo "::notice::$scheme altool validation passed"
     echo "=== Uploading $1 via altool ($ALTOOL_TYPE) ==="
     set +e
     xcrun altool --upload-app -f "$1" -t "$ALTOOL_TYPE" \
@@ -672,7 +692,7 @@ try:
                     'attributes': {'usesNonExemptEncryption': False}}})
                 print(f"{platform} export compliance answered (no non-exempt encryption)")
             except ASCError as e:
-                print(f"::warning::{platform} export compliance update failed: {e}")
+                fail(f"{platform} export compliance update failed: {e}")
 
     # Explicitly add the selected build(s) to every internal group (idempotent).
     for g in target_groups:
@@ -693,9 +713,8 @@ try:
                 existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
                 if bid in {x['id'] for x in existing}:
                     print(f"{platform} build {BUILD_NUMBER} confirmed in group '{gname}'")
-                elif auto_access:
-                    print(f"::warning::{platform} explicit add to '{gname}' failed ({e}); "
-                          "hasAccessToAllBuilds covers it")
+                elif auto_access and e.code == 422:
+                    print(f"::notice::{platform} add to '{gname}' 422 (auto-access already covers build {BUILD_NUMBER})")
                 else:
                     fail(f"{platform} build {BUILD_NUMBER} could not be added to '{gname}': {e}")
     print(f"::notice::build {BUILD_NUMBER} ({PLATFORMS_LABEL}) is in internal group '{group_name}' - "
