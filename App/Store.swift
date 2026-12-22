@@ -239,7 +239,8 @@ final class Store: ObservableObject {
         }
     }
 
-    func recordProgress(item: VodItem, episode: Episode, position: Double) {
+    func recordProgress(item: VodItem, episode: Episode, position: Double,
+                        duration: Double = 0) {
         guard position > 5 else {
             // 从头重看这一集：清掉旧进度，下次不再跳回中间。
             if pendingProgress?.episodeURL == episode.urlString {
@@ -250,10 +251,16 @@ final class Store: ObservableObject {
             }
             return
         }
+        // 内核偶尔报 0 时长：沿用这条历史已知的总时长，
+        // 进度百分比不闪没。
+        let knownDuration = duration > 30 ? duration
+            : history.first { $0.episodeURL == episode.urlString }?
+                .durationSeconds
         let entry = HistoryEntry(
             item: item, episodeTitle: episode.title,
             episodeURL: episode.urlString,
-            positionSeconds: position, updatedAt: Date()
+            positionSeconds: position, updatedAt: Date(),
+            durationSeconds: knownDuration
         )
         pendingProgress = entry
         // 同一集连续记进度时，30 秒才刷新一次已发布的历史，
