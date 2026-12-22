@@ -369,6 +369,7 @@ struct PosterCard: View {
                 .font(.headline.weight(.bold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
+                .minimumScaleFactor(0.8)
                 .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                 .padding(10)
         }
@@ -396,9 +397,9 @@ struct PosterCard: View {
         .overlay(alignment: .topLeading) {
             if let remarks = item.remarks, !remarks.isEmpty {
                 Text(remarks)
-                    .font(.caption2.bold())
+                    .font(.caption.bold())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.75)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Theme.amberGradient, in: Capsule())
                     .foregroundStyle(.white)
@@ -530,9 +531,9 @@ struct NowView: View {
                                             PosterCard(item: entry.item)
                                                 .frame(width: 164)
                                             Text(entry.episodeTitle)
-                                                .font(.footnote)
+                                                .font(.subheadline)
                                                 .foregroundStyle(.secondary)
-                                                .lineLimit(1)
+                                                .lineLimit(2)
                                             if entry.positionSeconds > 5 {
                                                 HStack(spacing: 4) {
                                                     Image(systemName: "play.fill")
@@ -873,7 +874,9 @@ struct NowView: View {
     /// 一键开播：有剧集直达播放，没有先去详情补拉选集。
     @ViewBuilder
     private func tonightDestination(_ item: VodItem) -> some View {
-        if let episode = item.episodeGroups.first?.episodes.first {
+        // 看过就续上次那集，没看过才从第一集，避免跳集回去。
+        if let episode = store.resumeEpisode(for: item)
+            ?? item.episodeGroups.first?.episodes.first {
             ResolvePlayView(item: item, episode: episode)
         } else {
             DetailView(item: item)
@@ -1131,6 +1134,9 @@ struct DetailView: View {
     @State private var loadingDetail = false
     @State private var reversed = false
 
+    /// 上次看到的那集（有则「继续播放」续它，不跳回第一集）。
+    private var resume: Episode? { store.resumeEpisode(for: item) }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -1212,14 +1218,20 @@ struct DetailView: View {
                     EmptyHint(title: "没有可播放的剧集", message: "这个来源没有返回播放地址。")
                 } else {
 
-                    if let firstGroup = item.episodeGroups.first,
-                       let firstEpisode = firstGroup.episodes.first {
+                    // 看过就续上次那集并写明集名，没看过才第一集。
+                    if let playEpisode = resume
+                        ?? item.episodeGroups.first?.episodes.first {
                         NavigationLink {
-                            ResolvePlayView(item: item, episode: firstEpisode)
+                            ResolvePlayView(item: item, episode: playEpisode)
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "play.fill")
-                                Text("立即播放").fontWeight(.bold)
+                                Text(resume.map {
+                                    "继续播放 · \($0.title)"
+                                } ?? "立即播放")
+                                    .fontWeight(.bold)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
                             .font(.title3)
                             .foregroundStyle(.black)
@@ -1263,7 +1275,8 @@ struct DetailView: View {
                                         EpisodeChip(
                                             title: episode.title,
                                             watched: store.savedPosition(
-                                                forEpisodeURL: episode.urlString) > 5)
+                                                itemTitle: item.title,
+                                                episode: episode) > 5)
                                     }
                                     .buttonStyle(.droplet)
                                 }
@@ -1690,7 +1703,7 @@ struct SettingsView: View {
                     sectionCard("关于 Muse One", "info.circle",
                                 "版本 \(appVersionText) · 光影之间 · 发现好电影") { aboutPage }
                     Text("Muse One 不提供内容；片源、网盘与媒体库都来自你自己的配置。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .lineSpacing(3)
                         .padding(.horizontal, 8)
@@ -1744,7 +1757,7 @@ struct SettingsView: View {
             }
             Spacer()
             Label(network.statusText, systemImage: "wifi")
-                .font(.footnote.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -1947,7 +1960,7 @@ struct SettingsView: View {
                 .font(.title2.bold())
                 .tracking(6)
             Text("光影之间 · 发现好电影")
-                .font(.footnote)
+                .font(.subheadline)
                 .foregroundStyle(Theme.amber)
         }
         .padding(.vertical, 8)
@@ -2005,12 +2018,12 @@ struct SettingsView: View {
                     .layoutPriority(1)
                 Spacer(minLength: 6)
                 if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.caption.bold()).foregroundStyle(.secondary)
+                    .font(.subheadline.bold()).foregroundStyle(.secondary)
             }
             .padding(.vertical, 6)
             .contentShape(Rectangle())
@@ -2057,7 +2070,7 @@ struct SettingsView: View {
                             Text(subscription.name)
                                 .lineLimit(1).truncationMode(.tail)
                             Text("\(subscription.sites.count) 个来源")
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -2096,7 +2109,7 @@ struct SettingsView: View {
                         Text(playlist.name)
                             .lineLimit(1).truncationMode(.tail)
                         Text("\(playlist.channels.count) 个频道")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -2134,9 +2147,9 @@ struct SettingsView: View {
                     if let ms = result.ms {
                         Text("\(ms) ms")
                             .foregroundStyle(ms < 800 ? .green : (ms < 2000 ? Theme.amber : .red))
-                            .font(.caption.bold())
+                            .font(.subheadline.bold())
                     } else {
-                        Text("失败").foregroundStyle(.red).font(.caption.bold())
+                        Text("失败").foregroundStyle(.red).font(.subheadline.bold())
                     }
                 }
             }
@@ -2179,7 +2192,7 @@ struct SettingsView: View {
                     Text("添加 AList / WebDAV").fontWeight(.semibold)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption.bold()).foregroundStyle(.secondary)
+                        .font(.subheadline.bold()).foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -2196,7 +2209,7 @@ struct SettingsView: View {
                             .lineLimit(1).truncationMode(.tail)
                         Text(drive.kind.isQRLogin ? "\(drive.kind.rawValue) · 扫码登录"
                                                   : drive.kind.rawValue)
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(role: .destructive) {
@@ -2278,7 +2291,7 @@ struct SettingsView: View {
                     Text("玻璃强度")
                     Spacer()
                     Text("\(Int(glassIntensity * 100))%")
-                        .font(.caption.monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(Theme.amber)
                 }
                 #if os(tvOS)
@@ -2375,7 +2388,7 @@ struct SettingsView: View {
                     Text("跳过片头")
                     Spacer()
                     Text(skipIntro > 0 ? "前 \(Int(skipIntro)) 秒" : "关")
-                        .font(.caption.monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(Theme.amber)
                 }
                 #if os(tvOS)
@@ -2388,7 +2401,7 @@ struct SettingsView: View {
                     Text("跳过片尾")
                     Spacer()
                     Text(skipOutro > 0 ? "提前 \(Int(skipOutro)) 秒连播" : "关")
-                        .font(.caption.monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(Theme.amber)
                 }
                 #if os(tvOS)
@@ -2556,7 +2569,7 @@ struct SettingsView: View {
                 Label("缓存大小", systemImage: "internaldrive")
                 Spacer()
                 Text(cacheSizeText)
-                    .font(.caption.monospacedDigit())
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             Button(role: .destructive) {
@@ -2736,7 +2749,7 @@ struct SettingsView: View {
                 Label("当前版本", systemImage: "number.circle")
                 Spacer()
                 Text(appVersionText)
-                    .font(.caption.monospacedDigit())
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             Button {
@@ -2748,7 +2761,7 @@ struct SettingsView: View {
                     Text("检查更新").fontWeight(.semibold)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption.bold()).foregroundStyle(.secondary)
+                        .font(.subheadline.bold()).foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -2764,7 +2777,7 @@ struct SettingsView: View {
                     Text("重看新手引导").fontWeight(.semibold)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption.bold()).foregroundStyle(.secondary)
+                        .font(.subheadline.bold()).foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -2806,7 +2819,7 @@ struct SettingsView: View {
                 Label("版本", systemImage: "number.circle")
                 Spacer()
                 Text(appVersionText)
-                    .font(.caption.monospacedDigit())
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             linkRow("播放 Apple 官方 HLS 示例流", "play.circle") {
@@ -3033,34 +3046,46 @@ struct ResolvePlayView: View {
             }
         }
     }
-    /// 助手「上一集」：同线路往前一集。
-    private func playPrevious() {
-        guard let group = item.episodeGroups.first(where: {
+    /// 当前集在选集里的位置：先按线路+地址精确找，找不到
+    /// （历史续播进来时线路名为空、地址是解析后直链）再按
+    /// 集名兜底，避免上下集失效、连播跳集或停住。
+    private var currentPosition:
+        (group: (source: String, episodes: [Episode]), index: Int)? {
+        if let group = item.episodeGroups.first(where: {
             $0.source == episode.sourceName
         }), let index = group.episodes.firstIndex(where: {
             $0.urlString == episode.urlString
-        }), index > 0 else { return }
+        }) {
+            return (group, index)
+        }
+        for group in item.episodeGroups {
+            if let index = group.episodes.firstIndex(where: {
+                $0.title == episode.title
+            }) {
+                return (group, index)
+            }
+        }
+        return nil
+    }
+
+    /// 助手「上一集」：同线路往前一集。
+    private func playPrevious() {
+        guard let (group, index) = currentPosition, index > 0
+        else { return }
         episode = group.episodes[index - 1]
     }
 
     /// 下一集（同线路）：给播放页片尾预热用。
     private var nextEpisode: Episode? {
-        guard let group = item.episodeGroups.first(where: {
-            $0.source == episode.sourceName
-        }), let index = group.episodes.firstIndex(where: {
-            $0.urlString == episode.urlString
-        }), index + 1 < group.episodes.count else { return nil }
+        guard let (group, index) = currentPosition,
+              index + 1 < group.episodes.count else { return nil }
         return group.episodes[index + 1]
     }
 
     /// Auto-play the next episode in the same source group.
     private func playNext() {
-        guard let group = item.episodeGroups.first(where: {
-            $0.source == episode.sourceName
-        }), let index = group.episodes.firstIndex(where: {
-            $0.urlString == episode.urlString
-        }), index + 1 < group.episodes.count else { return }
-        episode = group.episodes[index + 1]
+        guard let next = nextEpisode else { return }
+        episode = next
     }
 
 }
@@ -3169,9 +3194,9 @@ struct TabBarItem: View {
             Image(systemName: tab.icon)
                 .font(.system(size: 27, weight: .bold))
             Text(tab.title)
-                .font(.subheadline.weight(.bold))
+                .font(.headline.weight(.bold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.75)
         }
         .foregroundStyle(selected && !focused ? .black
                          : focused ? Theme.amber
@@ -3230,7 +3255,7 @@ struct AssistantTabLabel: View {
             }
             .offset(y: -14)
             Text("助手")
-                .font(.footnote.weight(.semibold))
+                .font(.headline.weight(.bold))
                 .lineLimit(1)
                 .foregroundStyle(focused || selected
                                  ? Theme.amber : Color.primary.opacity(0.92))

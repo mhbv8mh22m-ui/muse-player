@@ -292,6 +292,42 @@ final class Store: ObservableObject {
         return history.first { $0.episodeURL == url }?.positionSeconds ?? 0
     }
 
+    /// 历史里存的是解析后的直链，详情页选集是解析前的原始地址，
+    /// 两者常常对不上（带签名的直链还会变），只按 URL 查会把
+    /// 看过的集显示成没看过、续播也找不到进度。按
+    /// 「片名 + 集名」兜底匹配，watched / 续播 / 续看同一集。
+    func savedPosition(itemTitle: String, episode: Episode) -> Double {
+        let byURL = savedPosition(forEpisodeURL: episode.urlString)
+        if byURL > 5 { return byURL }
+        if let pending = pendingProgress,
+           pending.item.title == itemTitle,
+           pending.episodeTitle == episode.title {
+            return pending.positionSeconds
+        }
+        return history.first {
+            $0.item.title == itemTitle
+                && $0.episodeTitle == episode.title
+        }?.positionSeconds ?? byURL
+    }
+
+    /// 上次看到的那一集（详情「继续播放」/ 首页一键定片用）：
+    /// 在当前选集里按集名找回，避免每次都从第一集跳回去。
+    /// 没看过或选集里找不到（换源集名变了）返回 nil。
+    func resumeEpisode(for item: VodItem) -> Episode? {
+        guard let entry = history.first(where: {
+            $0.item.title == item.title && $0.positionSeconds > 5
+        }) else { return nil }
+        for group in item.episodeGroups {
+            if let episode = group.episodes.first(where: {
+                $0.title == entry.episodeTitle
+                    || $0.urlString == entry.episodeURL
+            }) {
+                return episode
+            }
+        }
+        return nil
+    }
+
     func removeHistory(_ entry: HistoryEntry) {
         history.removeAll { $0.episodeURL == entry.episodeURL }
     }

@@ -741,7 +741,11 @@ struct PlayerView: View {
                       systemImage: companion
                           ? "person.crop.circle.badge.xmark"
                           : "person.crop.circle")
+                    // 竖屏工具行挤：只留图标，标题才露得全；
+                    // 陪看开关在画面上也有退出按钮。
+                    .labelStyle(.iconOnly)
             }
+            .accessibilityLabel(companion ? "退出陪看" : "陪看")
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
@@ -758,7 +762,7 @@ struct PlayerView: View {
                     }
                 }
             } label: {
-                Label("\(rate, specifier: "%g")×", systemImage: "gauge.with.dots.needle.33percent")
+                Text("\(rate, specifier: "%g")×").fontWeight(.semibold)
             }
         }
         ToolbarItem(placement: .primaryAction) {
@@ -951,7 +955,9 @@ struct PlayerView: View {
             avPlayer.seek(to: CMTime(seconds: resumePosition,
                                      preferredTimescale: 600))
         } else if let episode {
-            let saved = store.savedPosition(forEpisodeURL: episode.urlString)
+            let saved = store.savedPosition(
+                itemTitle: vodItem?.title ?? title,
+                episode: episode)
             // 容差 seek：不必精确到帧，起播快一截（关键帧对齐）。
             let tolerance = CMTime(seconds: 2, preferredTimescale: 600)
             if saved > 5 {

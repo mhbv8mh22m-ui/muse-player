@@ -113,10 +113,10 @@ struct DiscoverView: View {
                                         CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                             image.resizable().scaledToFill()
                                         } placeholder: { Theme.amberGradient }
-                                        .frame(height: 500)
+                                        .frame(height: 430)
                                         .clipped()
                                         LinearGradient(
-                                            colors: [.clear, .black.opacity(0.9)],
+                                            colors: [.clear, .black.opacity(0.82)],
                                             startPoint: .center, endPoint: .bottom)
                                         VStack(spacing: 6) {
                                             Text(item.title)
@@ -124,6 +124,7 @@ struct DiscoverView: View {
                                                 .foregroundStyle(.white)
                                                 .multilineTextAlignment(.center)
                                                 .lineLimit(2)
+                                                .minimumScaleFactor(0.8)
                                                 .padding(.horizontal, 20)
                                             Text([item.year,
                                                   item.rating.map { "评分 " + $0 }]
@@ -132,14 +133,14 @@ struct DiscoverView: View {
                                                 .font(.subheadline)
                                                 .foregroundStyle(.white.opacity(0.85))
                                             Text("\(92 - index * 3)% 匹配")
-                                                .font(.caption.bold())
+                                                .font(.subheadline.bold())
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 4)
                                                 .background(.ultraThinMaterial,
                                                             in: Capsule())
                                                 .foregroundStyle(Theme.amber)
                                         }
-                                        .padding(.bottom, 28)
+                                        .padding(.bottom, 36)
                                     }
                                     .tag(index)
                                 }
@@ -149,7 +150,8 @@ struct DiscoverView: View {
                             #else
                             .tabViewStyle(.page(indexDisplayMode: .always))
                             #endif
-                            .frame(height: 500)
+                            // 430：首屏完整露出头图+标题+页点
+                            .frame(height: 430)
                         }
                       if layout == "grid2" && !sortedItems.isEmpty {
                         pagedPosterWall
@@ -168,7 +170,7 @@ struct DiscoverView: View {
                                             .lineLimit(2)
                                         Text([item.year, item.rating.map { "评分 " + $0 }]
                                             .compactMap { $0 }.joined(separator: " · "))
-                                            .font(.footnote)
+                                            .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -266,7 +268,7 @@ struct DiscoverView: View {
                     withAnimation { posterPage = max(0, posterPage - 1) }
                 } label: {
                     Label("上一页", systemImage: "chevron.left")
-                        .font(.caption.bold())
+                        .font(.subheadline.bold())
                 }
                 .disabled(posterPage <= 0)
                 .opacity(posterPage <= 0 ? 0.35 : 1)
@@ -287,7 +289,7 @@ struct DiscoverView: View {
                 }
 
                 Text("第 \(min(posterPage + 1, max(posterPages.count, 1))) / \(max(posterPages.count, 1)) 页 · 共 \(sortedItems.count) 部")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
 
                 Button {
@@ -297,7 +299,7 @@ struct DiscoverView: View {
                     }
                 } label: {
                     Label("下一页", systemImage: "chevron.right")
-                        .font(.caption.bold())
+                        .font(.subheadline.bold())
                 }
                 .disabled(posterPage >= posterPages.count - 1)
                 .opacity(posterPage >= posterPages.count - 1 ? 0.35 : 1)
@@ -458,6 +460,7 @@ struct DiscoverCard: View {
                 .font(.headline.weight(.bold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
+                .minimumScaleFactor(0.8)
                 .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                 .padding(10)
         }
@@ -468,7 +471,7 @@ struct DiscoverCard: View {
         .overlay(alignment: .topTrailing) {
             if let rating = item.rating {
                 Text(rating)
-                    .font(.caption.bold())
+                    .font(.subheadline.bold())
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(Theme.amber, in: Capsule())
                     .foregroundStyle(.black)

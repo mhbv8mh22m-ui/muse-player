@@ -26,11 +26,9 @@ struct MuseApp: App {
     /// input can clear the floating glass bar (taller now that
     /// tab labels are a size larger) instead of hiding under it.
     private var bottomBarClearance: CGFloat {
-        #if os(macOS)
-        return 88
-        #else
-        return 56
-        #endif
+        // 底栏实际高约 91（图标+大标签+内边距+外边距），
+        // 之前 56 会让最后一行内容藏到栏下；104 留足。
+        return 104
     }
 
     private var tabs: [AppTab] {
