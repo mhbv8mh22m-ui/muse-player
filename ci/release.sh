@@ -101,7 +101,9 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
   if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
     -archivePath "/tmp/$scheme.xcarchive" -allowProvisioningUpdates -allowProvisioningDeviceRegistration $AUTH archive > "/tmp/$scheme-archive.log" 2>&1; then
     tail -100 "/tmp/$scheme-archive.log"
-    grep -iE "error:|failed|provisioning|signing|entitlement" "/tmp/$scheme-archive.log" | tail -20 | while IFS= read -r line; do echo "::error::$scheme archive: $line"; done
+    # GitHub shows at most 10 error annotations per step: emit only the
+    # most relevant lines, never dSYM/symbol noise.
+    grep -iE "error:|ITMS" "/tmp/$scheme-archive.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme archive: $line"; done
     exit 65
   fi
   tail -20 "/tmp/$scheme-archive.log"
@@ -113,7 +115,7 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 <key>destination</key><string>upload</string>
 <key>teamID</key><string>$TEAM_ID</string>
 <key>signingStyle</key><string>automatic</string>
-<key>uploadSymbols</key><true/>
+<key>uploadSymbols</key><false/>
 <key>stripSwiftSymbols</key><true/>
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
@@ -122,7 +124,8 @@ PLIST
   if ! xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
     -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH > "/tmp/$scheme-export.log" 2>&1; then
     tail -100 "/tmp/$scheme-export.log"
-    grep -iE "error:|failed|provisioning|signing|entitlement|upload" "/tmp/$scheme-export.log" | tail -20 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
+    grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
+    echo "::error::$scheme export tail: $(tail -3 "/tmp/$scheme-export.log" | tr '\n' ' ')"
     exit 65
   fi
   tail -20 "/tmp/$scheme-export.log"
