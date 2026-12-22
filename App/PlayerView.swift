@@ -167,9 +167,6 @@ struct PlayerView: View {
                 if kernelDecision.choice != .vlc {
                     Button("换 VLC 核") { kernelOverride = "vlc" }
                 }
-                if kernelDecision.choice != .strong {
-                    Button("换强核 mpv") { kernelOverride = "strong" }
-                }
                 Button("恢复自动") { kernelOverride = nil }
                 Button("知道了", role: .cancel) {}
             } message: {
