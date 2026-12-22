@@ -252,6 +252,9 @@ for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/*.imagestack/*.i
     open(layer+'/tv-icon.jpg','wb').write(tv)
 for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/App Icon - Small.imagestack/*.imagestacklayer/Content.imageset/tv-icon.jpg'):
     subprocess.run(['sips','-z','240','400',layer,'--out',layer],check=True,capture_output=True)
+    _x2=layer.replace('tv-icon.jpg','tv-icon@2x.jpg')
+    open(_x2,'wb').write(tv)
+    subprocess.run(['sips','-z','480','800',_x2,'--out',_x2],check=True,capture_output=True)
 for _name,_w in [('Top Shelf Image.imageset',1920),('Top Shelf Image Wide.imageset',2320)]:
     _p='App/Assets.xcassets/AppIcon.brandassets/'+_name+'/top-shelf.jpg'
     open(_p,'wb').write(tv)
