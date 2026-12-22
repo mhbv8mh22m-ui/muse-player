@@ -38,10 +38,12 @@ for layer in glob.glob('App/Assets.xcassets/AppIcon.brandassets/App Icon - Small
     open(_x2,'wb').write(tv)
     sp.run(['sips','-z','480','800',_x2,'--out',_x2],check=True,capture_output=True)
 for _name,_w in [('Top Shelf Image.imageset',1920),('Top Shelf Image Wide.imageset',2320)]:
-    _p='App/Assets.xcassets/AppIcon.brandassets/'+_name+'/top-shelf.jpg'
-    open(_p,'wb').write(tv)
-    sp.run(['sips','-z',str(int(_w*768/1280)),str(_w),_p,'--out',_p],check=True,capture_output=True)
-    sp.run(['sips','--cropToHeightWidth','720',str(_w),_p,'--out',_p],check=True,capture_output=True)
+    for _scale,_suffix in [(1,''),(2,'@2x')]:
+        _p='App/Assets.xcassets/AppIcon.brandassets/'+_name+'/top-shelf'+_suffix+'.jpg'
+        _sw=_w*_scale
+        open(_p,'wb').write(tv)
+        sp.run(['sips','-z',str(int(_sw*768/1280)),str(_sw),_p,'--out',_p],check=True,capture_output=True)
+        sp.run(['sips','--cropToHeightWidth',str(720*_scale),str(_sw),_p,'--out',_p],check=True,capture_output=True)
 print('logo restored')
 PYEOF
 brew install xcodegen >/dev/null 2>&1 || brew install xcodegen

@@ -8,6 +8,11 @@
       "idiom": "tv",
       "scale": "1x",
       "filename": "top-shelf.jpg"
+    },
+    {
+      "idiom": "tv",
+      "scale": "2x",
+      "filename": "top-shelf@2x.jpg"
     }
   ]
 }
