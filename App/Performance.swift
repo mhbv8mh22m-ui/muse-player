@@ -149,12 +149,40 @@ enum PosterImageLoader {
         "\(maxPixel)|\(url.absoluteString)"
     }
 
+    /// 豆瓣图床防盗链：不带 Referer 直接 418（真机实测发现页
+    /// 海报全不出来，2026-12-22），带 movie.douban.com 才给图。
+    static func referer(for url: URL) -> String? {
+        let host = url.host?.lowercased() ?? ""
+        if host == "doubanio.com" || host.hasSuffix(".doubanio.com") {
+            return "https://movie.douban.com/"
+        }
+        return nil
+    }
+
     private static func fetchAndDecode(url: URL,
                                        maxPixel: Int) async -> CGImageBox? {
+        if let box = await fetchOnce(url: url, maxPixel: maxPixel,
+                                     ignoreCache: false) {
+            return box
+        }
+        // 旧版无 Referer 时 418 可能已进 URLCache，缓存键只有 URL、
+        // 不看请求头，不绕缓存会一直拿旧的失败响应。绕缓存重试一次。
+        guard referer(for: url) != nil else { return nil }
+        return await fetchOnce(url: url, maxPixel: maxPixel,
+                               ignoreCache: true)
+    }
+
+    private static func fetchOnce(url: URL, maxPixel: Int,
+                                  ignoreCache: Bool) async -> CGImageBox? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         // 海报基本不变：优先用缓存，省流量也秒开。
-        request.cachePolicy = .returnCacheDataElseLoad
+        request.cachePolicy = ignoreCache
+            ? .reloadIgnoringLocalCacheData
+            : .returnCacheDataElseLoad
+        if let referer = referer(for: url) {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
         guard let (data, response) = try? await SharedHTTP.session
             .data(for: request),
             (response as? HTTPURLResponse).map({
