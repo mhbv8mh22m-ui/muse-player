@@ -74,6 +74,7 @@ struct PlayerView: View {
     @State private var preloadedAsset: AVURLAsset?
     // 内核升级：失败自动换核/断线重连/卡顿分级/双核轨道
     @State private var recoveryAttempt = 0
+    @State private var triedKernels: Set<PlaybackKernelChoice> = []
     @State private var failureHandled = false
     @State private var resumePosition: Double = 0
     @State private var vlcRestartToken = 0
@@ -97,7 +98,14 @@ struct PlayerView: View {
                            isLiveHint: isLive)
     }
 
-    private var useVLC: Bool { kernelDecision.choice == .vlc }
+    /// 非系统核（VLC / 强核 mpv）共用同一套控制面与轨道模型。
+    private var useExternalKernel: Bool {
+        kernelDecision.choice != .system
+    }
+
+    private var useStrongKernel: Bool {
+        kernelDecision.choice == .strong
+    }
 
     var body: some View {
         content
@@ -131,8 +139,14 @@ struct PlayerView: View {
                 audioTrackSheet
             }
             .alert("播放核", isPresented: $showKernelInfo) {
-                Button(useVLC ? "换系统核" : "换 VLC 核") {
-                    kernelOverride = useVLC ? "av" : "vlc"
+                if kernelDecision.choice != .system {
+                    Button("换系统核") { kernelOverride = "av" }
+                }
+                if kernelDecision.choice != .vlc {
+                    Button("换 VLC 核") { kernelOverride = "vlc" }
+                }
+                if kernelDecision.choice != .strong {
+                    Button("换强核 mpv") { kernelOverride = "strong" }
                 }
                 Button("恢复自动") { kernelOverride = nil }
                 Button("知道了", role: .cancel) {}
@@ -144,8 +158,8 @@ struct PlayerView: View {
             }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
-                isPlaying = useVLC ? vlcPlaying : (player?.rate ?? 0) > 0
-                if !useVLC, player?.currentItem?.status == .failed {
+                isPlaying = useExternalKernel ? vlcPlaying : (player?.rate ?? 0) > 0
+                if !useExternalKernel, player?.currentItem?.status == .failed {
                     handleFailure(.network)
                 }
                 if bitrateCapped,
@@ -160,12 +174,14 @@ struct PlayerView: View {
             .onChange(of: commandCenter.last) { _, envelope in
                 if let envelope { execute(envelope.command) }
             }
-            .onChange(of: useVLC) { _, vlc in
+            .onChange(of: kernelDecision.choice) { _, choice in
                 // 换核（手动/自动/卡顿自救）：停旧核、起新核，
                 // 从刚才的进度接着播，不从头来。
                 resumePosition = nowSeconds
                 failureHandled = false
-                if vlc {
+                vlcAudioTracks = []
+                vlcSubtitleTracks = []
+                if choice != .system {
                     player?.pause()
                     player = nil
                 } else {
@@ -179,7 +195,7 @@ struct PlayerView: View {
             }
             .onReceive(NotificationCenter.default.publisher(
                 for: .AVPlayerItemFailedToPlayToEndTime)) { _ in
-                if !useVLC { handleFailure(.network) }
+                if !useExternalKernel { handleFailure(.network) }
             }
             .onChange(of: companionEmotion) { _, emotion in
                 maybeWhisper(emotion)
@@ -201,8 +217,8 @@ struct PlayerView: View {
 
     @ViewBuilder
     private var content: some View {
-        if useVLC {
-            vlcContent
+        if useExternalKernel {
+            externalContent
         } else if let player {
             avContent(player)
         } else {
@@ -211,9 +227,34 @@ struct PlayerView: View {
     }
 
     @ViewBuilder
-    private var vlcContent: some View {
+    private var externalContent: some View {
         #if os(iOS) || os(tvOS)
-            VLCPlayerView(
+        Group {
+            if useStrongKernel {
+                MPVPlayerView(
+                    urlString: urlString, headers: headers,
+                    rate: rate,
+                    preferredAudioLanguage:
+                        AVPlaybackPreferences.preferredAudioLanguage,
+                    isLive: isLive,
+                    stallLevel: stallLevel,
+                    startPositionSeconds: resumePosition,
+                    restartToken: vlcRestartToken,
+                    onEnded: onEnded,
+                    onError: { handleFailure(.unknown) },
+                    onStall: { handleStall() },
+                    onTime: { position, duration in
+                        handleVLCTime(position: position,
+                                      duration: duration)
+                    },
+                    onTracks: { audio, subtitles in
+                        vlcAudioTracks = audio
+                        vlcSubtitleTracks = subtitles
+                    },
+                    command: commandCenter.last,
+                    trackCommand: vlcTrackCommand)
+            } else {
+                VLCPlayerView(
                 urlString: urlString, headers: headers,
                 rate: rate,
                 preferredAudioLanguage:
@@ -234,6 +275,8 @@ struct PlayerView: View {
                 },
                 command: commandCenter.last,
                 trackCommand: vlcTrackCommand)
+            }
+        }
         .overlay {
             if !danmaku.isEmpty {
                 DanmakuOverlay(items: danmaku, now: nowSeconds)
@@ -264,7 +307,7 @@ struct PlayerView: View {
         }
         #endif
         #else
-        EmptyHint(title: "此格式需要 VLC 内核",
+        EmptyHint(title: "此格式需要 VLC / 强核",
                   message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
         #endif
     }
@@ -351,7 +394,7 @@ struct PlayerView: View {
     private var kernelBadge: some View {
         Button { showKernelInfo = true } label: {
             HStack(spacing: 5) {
-                Image(systemName: useVLC ? "film.stack" : "play.rectangle")
+                Image(systemName: useStrongKernel ? "bolt.fill" : useExternalKernel ? "film.stack" : "play.rectangle")
                 Text(kernelDecision.badgeText)
                     .font(.caption.bold())
                 if nextPreloaded {
@@ -378,9 +421,14 @@ struct PlayerView: View {
                 Image(systemName: "wifi.exclamationmark")
                 Text(stallBanner).font(.subheadline.weight(.medium))
                 if stallLevel >= 2 {
-                    Button(useVLC ? "换系统核" : "换 VLC 核") {
+                    Button("换个核试试") {
                         stallBanner = ""
-                        kernelOverride = useVLC ? "av" : "vlc"
+                        if let next = KernelFallbackPlanner.nextKernel(
+                            current: kernelDecision.choice,
+                            tried: triedKernels) {
+                            triedKernels.insert(kernelDecision.choice)
+                            kernelOverride = next.preferenceValue
+                        }
                     }
                     .font(.subheadline.bold())
                     .foregroundStyle(Theme.amber)
@@ -446,7 +494,8 @@ struct PlayerView: View {
             attempt: recoveryAttempt,
             isLive: isLive,
             otherKernelCanPlay: KernelFallbackPlanner
-                .otherKernelCanPlay(urlString: urlString, current: current))
+                .otherKernelCanPlay(urlString: urlString, current: current),
+            tried: triedKernels)
         switch action {
         case .reconnect(let delay, let message):
             recoveryAttempt += 1
@@ -454,7 +503,7 @@ struct PlayerView: View {
             showBanner(message)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 failureHandled = false
-                if useVLC {
+                if useExternalKernel {
                     vlcRestartToken += 1
                 } else {
                     player?.pause()
@@ -464,8 +513,9 @@ struct PlayerView: View {
             }
         case .switchKernel(let to, let message):
             recoveryAttempt = 0
+            triedKernels.insert(current)
             showBanner(message)
-            kernelOverride = to == .vlc ? "vlc" : "av"
+            kernelOverride = to.preferenceValue
         case .giveUp(let message):
             recoveryAttempt = 0
             showBanner(message)
@@ -518,7 +568,7 @@ struct PlayerView: View {
         presence.companionUpdate(
             title: title, emotion: companionEmotion,
             isPlaying: isPlaying, visible: companion,
-            kernel: useVLC ? "VLC" : "系统")
+            kernel: kernelDecision.choice.rawValue)
     }
 
     /// 悄悄话：克制——只在开场/紧张/不舍/暂停/深夜这些节点，
@@ -556,7 +606,7 @@ struct PlayerView: View {
             vlcPlaying = true
             isPlaying = true
         case .restart:
-            if !useVLC {
+            if !useExternalKernel {
                 player?.seek(to: .zero)
                 seekHint = "回到开头"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
@@ -564,7 +614,7 @@ struct PlayerView: View {
                 }
             }
         case .seek(let seconds):
-            if !useVLC { seek(by: seconds) }
+            if !useExternalKernel { seek(by: seconds) }
             // VLC 内核由 VLCPlayerView 收到同一指令执行快进/快退。
         case .rate(let value):
             rate = value
@@ -587,7 +637,7 @@ struct PlayerView: View {
     private var audioTrackSheet: some View {
         NavigationStack {
             List {
-                if useVLC {
+                if useExternalKernel {
                     if vlcAudioTracks.count < 2 {
                         Text(vlcAudioTracks.isEmpty
                              ? "这个视频没有可切换的音轨（或还没加载出来）。"
@@ -807,7 +857,7 @@ struct PlayerView: View {
                 Button { showSubtitleSearch = true } label: {
                     Label("在线搜索字幕", systemImage: "magnifyingglass")
                 }
-                if useVLC, vlcSubtitleTracks.count > 1 {
+                if useExternalKernel, vlcSubtitleTracks.count > 1 {
                     Divider()
                     ForEach(vlcSubtitleTracks) { track in
                         Button { selectVLCTrack(track) } label: {
@@ -816,7 +866,7 @@ struct PlayerView: View {
                             } else { Text(track.name) }
                         }
                     }
-                } else if !useVLC, legibleOptions.count > 1 {
+                } else if !useExternalKernel, legibleOptions.count > 1 {
                     Divider()
                     ForEach(legibleOptions, id: \.displayName) { option in
                         Button { selectLegible(option) } label: {
@@ -863,7 +913,7 @@ struct PlayerView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                if useVLC {
+                if useExternalKernel {
                     if vlcAudioTracks.count < 2 {
                         Text(vlcAudioTracks.isEmpty
                              ? "这个视频没有可切换的音轨"
@@ -926,7 +976,7 @@ struct PlayerView: View {
     }
 
     private func start() {
-        guard !useVLC, player == nil, let url = URL(string: urlString) else { return }
+        guard !useExternalKernel, player == nil, let url = URL(string: urlString) else { return }
         #if os(iOS) || os(tvOS)
         try? AVAudioSession.sharedInstance()
             .setCategory(.playback, mode: .moviePlayback)
