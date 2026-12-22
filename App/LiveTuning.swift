@@ -455,7 +455,9 @@ struct LivePlayerView: View {
             }
         }
         .padding(14)
+        #if os(tvOS)
         .focusSection()
+        #endif
     }
 
     private func controlButton(_ title: String, systemImage: String,

@@ -184,7 +184,9 @@ struct GlassTabBar: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
+        #if os(tvOS)
         .focusSection()
+        #endif
         .onAppear {
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                 breathe = true
