@@ -1665,6 +1665,15 @@ struct FavoritesView: View {
 // 媒体库/本地文件/儿童模式不再藏在「更多功能」里、重看引导只在
 // 「助手与更新」）。不含观影统计 / 剧集提醒 / 手机遥控。
 
+/// 懒构建导航目的地：NavigationLink 默认会急切构建 destination，
+/// 设置页 7 大板块若全量预建（连带嵌套的播放器/扫码登录/媒体库
+/// 等页面及其单例初始化），真机点进设置就可能秒退。包一层后
+/// 只在真正点进副页时才构建那一页。
+struct LazyDestinationView<Content: View>: View {
+    let build: () -> Content
+    var body: some View { build() }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
     @State private var subscriptionURL = ""
@@ -1816,7 +1825,7 @@ struct SettingsView: View {
                                          _ summary: String,
                                          @ViewBuilder dest: () -> Dest) -> some View {
         // 只留主字：大图标块 + 大标题，不堆小字说明
-        NavigationLink { dest() } label: {
+        NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 16) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 16)
@@ -2053,7 +2062,7 @@ struct SettingsView: View {
     private func linkRow<Dest: View>(_ title: String, _ icon: String,
                                      _ detail: String? = nil,
                                      @ViewBuilder dest: () -> Dest) -> some View {
-        NavigationLink { dest() } label: {
+        NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon).foregroundStyle(Theme.amber)
                     .frame(width: 26)
