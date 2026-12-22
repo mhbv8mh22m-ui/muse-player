@@ -813,9 +813,10 @@ try:
 
     for platform in PLATFORMS:
         b = builds[platform]
-        print(f"{platform} build {BUILD_NUMBER} state={b['state']} "
+        print(f"::notice::{platform} build {BUILD_NUMBER} state={b['state']} "
               f"internal={b['beta'].get('internalBuildState')} "
               f"external={b['beta'].get('externalBuildState')} "
+              f"autoNotify={b['beta'].get('autoNotifyEnabled')} "
               f"nonExemptEncryption={b['beta'].get('usesNonExemptEncryption')}")
     # Export compliance, if Apple still asks despite the Info.plist key.
     for platform in PLATFORMS:
@@ -831,6 +832,12 @@ try:
                 fail(f"{platform} export compliance update failed: {e}")
 
     # Explicitly add the selected build(s) to every internal group (idempotent).
+    # Run #25 / build 351: POST relationships/builds to a group with
+    # hasAccessToAllBuilds returns HTTP 404 (ASC refuses manual adds to
+    # auto-access groups; the build is already covered). Treating that as
+    # fatal killed the run before the internal-state check below, so we
+    # never learned whether 351 was READY_FOR_BETA_TESTING. Skip the POST
+    # for auto-access groups, and forgive 404/409/422 there as covered.
     for g in target_groups:
         gid, gname = g['id'], g['attributes'].get('name')
         existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
@@ -840,19 +847,44 @@ try:
             if bid in existing_ids:
                 print(f"{platform} build {BUILD_NUMBER} already in group '{gname}'")
                 continue
+            if gid in auto_groups:
+                print(f"::notice::{platform} build {BUILD_NUMBER} covered by auto-access group '{gname}' (no manual add)")
+                continue
             try:
                 api('POST', f'/betaGroups/{gid}/relationships/builds',
                     {'data': [{'type': 'builds', 'id': bid}]})
                 print(f"{platform} build {BUILD_NUMBER} added to group '{gname}'")
             except ASCError as e:
-                # 422 often means auto-access already covers it; verify.
+                # 404/409/422 can mean auto-access already covers it; verify.
                 existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
                 if bid in {x['id'] for x in existing}:
                     print(f"{platform} build {BUILD_NUMBER} confirmed in group '{gname}'")
-                elif gid in auto_groups and e.code == 422:
-                    print(f"::notice::{platform} add to '{gname}' 422 (auto-access already covers build {BUILD_NUMBER})")
+                elif gid in auto_groups and e.code in (404, 409, 422):
+                    print(f"::notice::{platform} add to '{gname}' {e.code} (auto-access already covers build {BUILD_NUMBER})")
                 else:
                     fail(f"{platform} build {BUILD_NUMBER} could not be added to '{gname}': {e}")
+    # Tester-binding diagnostic (build 351 in group but TestFlight said
+    # 'app not available'): a build is installable only for testers whose
+    # state is ACCEPTED/INSTALLED in a group covering it, signed into
+    # TestFlight with that same Apple Account. Surface every target-group
+    # tester's state as one annotation so the next run proves/disproves
+    # the binding instead of guessing.
+    tester_states = []
+    for g in target_groups:
+        try:
+            testers, _ = get_all(f"/betaGroups/{g['id']}/betaTesters?limit=200")
+            for t in testers:
+                tester_states.append(
+                    f"{g['attributes'].get('name')}:{t['attributes'].get('email','?')}"
+                    f"={t['attributes'].get('state','?')}")
+        except ASCError as e:
+            tester_states.append(f"{g['attributes'].get('name')}:list-failed-{e.code}")
+    print(f"::notice::build {BUILD_NUMBER} tester states: {'; '.join(tester_states) or 'none'}")
+    if tester_states and not any(s.rsplit('=', 1)[-1] in ('ACCEPTED', 'INSTALLED')
+                                 for s in tester_states if '=' in s):
+        print("::warning::no ACCEPTED/INSTALLED tester in any internal group; "
+              "TestFlight will say 'app not available' until the invite is "
+              "accepted with the tester Apple Account")
     # Green must mean installable, not just VALID+in-group: re-check the
     # internal beta state after compliance/group steps.
     for _try in range(10):
