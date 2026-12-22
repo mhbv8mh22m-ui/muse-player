@@ -4,10 +4,10 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Launch animation: Muse walks out of the icon, climbs onto the
-/// MUSE ONE letters and sits down. The bundled video is 10s at
-/// normal speed with footsteps only (no music, no voice-over).
-/// Plays at 1x, then fades to the main interface. Tap to skip.
+/// Launch animation: deep-sea whale, the ONE letters sweep in
+/// with a light trail (Netflix-style sting, original artwork).
+/// The bundled video is 10s, plays at 1x, then fades to the main
+/// interface. Tap to skip.
 ///
 /// 真机修复（2026-12-22）：旧版把 AVPlayerLayer 作为子层加进
 /// UIView、只在 updateUIView 里设一次 frame，真机上层尺寸为零
@@ -18,8 +18,9 @@ struct SplashView: View {
     /// 播完或播放失败时回调，父级据此淡出进入主界面。
     var onFinish: () -> Void = {}
 
-    /// Apple TV / Mac get the 1920x1080 full-screen cut (blur-extended
-    /// sides, no black bars); iPhone/iPad keep the square cut.
+    /// Apple TV / Mac get the 1920x1080 full-screen cut; iPhone/iPad
+    /// get the 720x1280 vertical cut (feathered blur extension
+    /// top/bottom so the wide ONE letters stay whole).
     static var splashURL: URL? {
         #if os(tvOS) || os(macOS)
         if let tv = Bundle.main.url(forResource: "splash-tv", withExtension: "mp4") {
@@ -55,7 +56,7 @@ struct SplashView: View {
 }
 
 /// 播放开场视频并监听状态：ready 后播放，播完/失败回调。
-/// 音频会话在此激活（脚步声），静音开关下也能出声。
+/// 音频会话在此激活，静音开关下也能出声。
 private final class SplashPlayerController {
     private var player: AVPlayer?
     private var statusObservation: NSKeyValueObservation?
