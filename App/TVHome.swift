@@ -67,7 +67,8 @@ enum TVSection: String, CaseIterable, Hashable {
 
 /// 电视页数据缓存：左导航焦点扫过就会切页，回来不能每次
 /// 重新拉一遍海报墙；缓存住，进程内有效。
-@MainActor
+/// 只在主线程（SwiftUI 视图）读写，不加 actor 隔离，
+/// 避免视图初始化里读缓存触发隔离错误。
 enum TVCache {
     static var discover: [DiscoverItem] = []
     static var catalog: [VodItem] = []
@@ -327,7 +328,8 @@ struct TVRootView: View {
                        value: railExpanded)
 
             ForEach([TVSection.home, .movie, .series, .anime,
-                     .variety, .favorites, .history]) { item in
+                     .variety, .favorites, .history],
+                    id: \.self) { item in
                 railButton(item)
             }
 
@@ -337,7 +339,7 @@ struct TVRootView: View {
                 .padding(.vertical, 10)
 
             // 直播/点播源是电视刚需，收在次级组，不抢主导航。
-            ForEach([TVSection.live, .sources]) { item in
+            ForEach([TVSection.live, .sources], id: \.self) { item in
                 railButton(item)
             }
 
@@ -1411,7 +1413,8 @@ struct TVDetailView: View {
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
         }
-        return Array(NSOrderedSet(array: result)) as? [String] ?? result
+        var seen = Set<String>()
+        return result.filter { seen.insert($0).inserted }
     }
 
     var body: some View {
