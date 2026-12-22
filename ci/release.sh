@@ -135,10 +135,11 @@ try:
     certs = [c for c in get_all('/certificates?limit=200')
              if c['attributes'].get('certificateType') in ('DISTRIBUTION', 'IOS_DISTRIBUTION')]
     certs.sort(key=lambda c: c['attributes'].get('expirationDate') or '')
-    # Keep at most one pre-existing cert; revoke oldest extras to stay under
-    # Apple's distribution-certificate limit (their private keys are not on
-    # this runner anyway). Already-uploaded builds are unaffected.
-    while len(certs) >= 2:
+    # Only revoke when at Apple's distribution-certificate limit (3).
+    # Revoking a cert invalidates its provisioning profiles and can make
+    # TestFlight builds signed with it uninstallable, so never revoke
+    # proactively just to keep the list short.
+    while len(certs) >= 3:
         old = certs.pop(0)
         api('DELETE', f"/certificates/{old['id']}")
         print(f"::notice::revoked oldest distribution certificate "
@@ -274,44 +275,69 @@ export BUILD_NUMBER
 sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
 echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $TEAM_ID"
 
-# Manual signing per target (profile names from ASC setup above)
-python3 - <<'PYEOF'
-import os, re, sys
-profiles = {'Muse-iOS': os.environ['PROFILE_IOS'],
-            'MuseWidget': os.environ['PROFILE_WIDGET'],
-            'Muse-tvOS': os.environ['PROFILE_TVOS']}
-lines = open('project.yml').read().split('\n')
-out, current, done = [], None, set()
-for line in lines:
-    m = re.match(r'^  ([\w-]+):\s*$', line)
-    if m: current = m.group(1)
-    out.append(line)
-    if current in profiles and current not in done and line == '      base:':
-        out.append('        CODE_SIGN_STYLE: Manual')
-        out.append('        CODE_SIGN_IDENTITY: "' + os.environ['IDENTITY_HASH'] + '"')
-        out.append('        PROVISIONING_PROFILE_SPECIFIER: "' + profiles[current] + '"')
-        done.add(current)
-if done != set(profiles):
-    print('::error::could not patch signing for targets ' + str(set(profiles)-done)); sys.exit(1)
-open('project.yml','w').write('\n'.join(out))
-print('::notice::project.yml patched for manual signing: ' + ', '.join(sorted(done)))
-PYEOF
+# Signing strategy (changed after builds 114-116 uploaded VALID but
+# TestFlight refused to install them: "app not available for your Apple
+# Account", on both iPhone and Apple TV):
+#   * The only build that ever installed (1.0 build 1) was signed by Xcode
+#     automatic/cloud signing. Every uninstallable build was signed with a
+#     fresh manually-created distribution certificate + API-created App
+#     Store profile, and each run also revoked an older distribution cert.
+#   * So: archive unsigned (avoids the tvOS "team has no devices" archive
+#     failure) and let Xcode cloud-sign at export time with the Admin ASC
+#     key (Apple-managed distribution certificate + profile, including the
+#     beta entitlement TestFlight requires).
+#   * Manual signing (cert/profile created above) remains only as a
+#     fallback if cloud-signed export fails before upload.
 xcodegen generate
 AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS"; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
-  echo "=== Archiving $scheme ==="
+  echo "=== Archiving $scheme (unsigned; signed at export) ==="
   if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
-    -archivePath "/tmp/$scheme.xcarchive" archive > "/tmp/$scheme-archive.log" 2>&1; then
+    -archivePath "/tmp/$scheme.xcarchive" archive \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "/tmp/$scheme-archive.log" 2>&1; then
     tail -100 "/tmp/$scheme-archive.log"
-    # GitHub shows at most 10 error annotations per step: emit only the
-    # most relevant lines, never dSYM/symbol noise.
     grep -iE "error:|ITMS" "/tmp/$scheme-archive.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme archive: $line"; done
     exit 65
   fi
   tail -20 "/tmp/$scheme-archive.log"
+  # Package diagnostics: bundle id / version / minimum OS / architectures /
+  # entitlements keys, so an uninstallable build can be diagnosed from the
+  # run annotations alone.
+  APP_PATH=$(find "/tmp/$scheme.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+  if [ -n "$APP_PATH" ]; then
+    PB=/usr/libexec/PlistBuddy
+    echo "::notice::$scheme bundle=$($PB -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist" 2>/dev/null) version=$($PB -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist" 2>/dev/null) build=$($PB -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist" 2>/dev/null) minOS=$($PB -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist" 2>/dev/null) family=$($PB -c 'Print :UIDeviceFamily' "$APP_PATH/Info.plist" 2>/dev/null | tr '\n' ' ')"
+    EXE=$($PB -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist" 2>/dev/null || true)
+    [ -n "$EXE" ] && echo "::notice::$scheme archs=$(lipo -archs "$APP_PATH/$EXE" 2>/dev/null)"
+    for xcent in "$APP_PATH/archived-expanded-entitlements.xcent" "$APP_PATH"/*.xcent; do
+      [ -f "$xcent" ] && echo "::notice::$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
+    done
+  fi
   if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE="$PROFILE_TVOS"; else APP_PROFILE="$PROFILE_IOS"; fi
   cat > /tmp/exportOptions.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>method</key><string>app-store-connect</string>
+<key>destination</key><string>upload</string>
+<key>teamID</key><string>$TEAM_ID</string>
+<key>signingStyle</key><string>automatic</string>
+<key>uploadSymbols</key><false/>
+<key>stripSwiftSymbols</key><true/>
+<key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+PLIST
+  echo "=== Uploading $scheme to TestFlight (cloud signing) ==="
+  if xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
+    -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH > "/tmp/$scheme-export.log" 2>&1; then
+    tail -20 "/tmp/$scheme-export.log"
+    echo "::notice::$scheme uploaded with cloud signing"
+    continue
+  fi
+  echo "::warning::$scheme cloud-signed export failed; falling back to manual signing"
+  grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::warning::$scheme cloud export: $line"; done
+  cat > /tmp/exportOptions-manual.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -329,15 +355,15 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
-  echo "=== Uploading $scheme to TestFlight ==="
   if ! xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
-    -exportOptionsPlist /tmp/exportOptions.plist $AUTH > "/tmp/$scheme-export.log" 2>&1; then
-    tail -100 "/tmp/$scheme-export.log"
-    grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
-    echo "::error::$scheme export tail: $(tail -3 "/tmp/$scheme-export.log" | tr '\n' ' ')"
+    -exportOptionsPlist /tmp/exportOptions-manual.plist $AUTH > "/tmp/$scheme-export-manual.log" 2>&1; then
+    tail -100 "/tmp/$scheme-export-manual.log"
+    grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export-manual.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme manual export: $line"; done
+    echo "::error::$scheme manual export tail: $(tail -3 "/tmp/$scheme-export-manual.log" | tr '\n' ' ')"
     exit 65
   fi
-  tail -20 "/tmp/$scheme-export.log"
+  tail -20 "/tmp/$scheme-export-manual.log"
+  echo "::warning::$scheme uploaded with MANUAL signing fallback (cloud signing failed)"
 done
 echo "ALL UPLOADED - now adding builds to the internal TestFlight group automatically"
 # --- Add the new builds to the internal test group via ASC API --------------
