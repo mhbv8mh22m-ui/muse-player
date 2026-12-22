@@ -1,5 +1,9 @@
 #!/bin/bash
 set -u
+# Match release toolchain: App Store Connect requires Xcode 26 / iOS 26 SDK.
+XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+if [ -n "$XCODE26" ]; then export DEVELOPER_DIR="$XCODE26/Contents/Developer"; echo "Selected $XCODE26"; fi
+xcodebuild -version || true
 python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
 python3 - <<'PYEOF'
 import json, subprocess, os
