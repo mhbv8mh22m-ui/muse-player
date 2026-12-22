@@ -301,6 +301,11 @@ for _name,_w in [('Top Shelf Image.imageset',1920),('Top Shelf Image Wide.images
         open(_p,'wb').write(tv)
         subprocess.run(['sips','-z',str(int(_sw*768/1280)),str(_sw),_p,'--out',_p],check=True,capture_output=True)
         subprocess.run(['sips','--cropToHeightWidth',str(720*_scale),str(_sw),_p,'--out',_p],check=True,capture_output=True)
+for _f in ['App/Assets.xcassets/Logo.imageset/logo.jpg',
+           'App/Assets.xcassets/Avatar.imageset/avatar.jpg',
+           'App/avatar.mp4','App/avatar-working.mp4',
+           'App/avatar-playing.mp4','App/avatar-making.mp4']:
+    assert os.path.getsize(_f) > 0, f'restored asset empty: {_f}'
 print('assets restored')
 PYEOF
 set -o pipefail
@@ -314,7 +319,11 @@ command -v xcodegen >/dev/null || { echo "::error::xcodegen unavailable"; exit 1
 sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.yml
 # Unique, ever-increasing build number (TestFlight rejects duplicates).
 # Offset by 100 so a first release run never collides with a manual build 1.
-BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1}))
+# Attempt-aware: re-running a failed run keeps GITHUB_RUN_NUMBER, so a
+# plain 100+run_number would re-upload the same build number and ASC
+# would reject it as duplicate. run_number*10+attempt stays monotonic
+# (attempts per run are <10 in practice) and always increases.
+BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1} * 10 + ${GITHUB_RUN_ATTEMPT:-1}))
 export BUILD_NUMBER
 sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
 grep -q "DEVELOPMENT_TEAM: \"$TEAM_ID\"" project.yml || { echo "::error::TEAM_ID injection into project.yml failed"; exit 1; }
@@ -343,6 +352,42 @@ echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $T
 #     then altool uploads. Routine diagnostics no longer use ::notice::
 #     (annotation cap hid the signing path in run #17).
 xcodegen generate
+# Fail fast: prove ASC key/issuer/.p8 work and this build number is not
+# already in ASC (duplicate = guaranteed rejection after a long archive).
+python3 - <<'PYEOF'
+import base64, json, os, subprocess, sys, time, urllib.request, urllib.error, urllib.parse
+API="https://api.appstoreconnect.apple.com/v1"
+kid,iss=os.environ['ASC_KEY_ID'],os.environ['ASC_ISSUER_ID']
+kp=os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{kid}.p8")
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+now=int(time.time())
+head=b64(json.dumps({"alg":"ES256","kid":kid,"typ":"JWT"}).encode())
+body=b64(json.dumps({"iss":iss,"iat":now,"exp":now+900,"aud":"appstoreconnect-v1"}).encode())
+der=subprocess.run(['openssl','dgst','-sha256','-sign',kp],input=f"{head}.{body}".encode(),capture_output=True,check=True).stdout
+i=2
+def ri(d,i):
+    ln=d[i+1]; return d[i+2:i+2+ln].lstrip(b'\x00').rjust(32,b'\x00'),i+2+ln
+r,i=ri(der,i); sg,i=ri(der,i)
+jwt=f"{head}.{body}.{b64(r+sg)}"
+def get(path):
+    req=urllib.request.Request(API+path,headers={"Authorization":f"Bearer {jwt}"})
+    with urllib.request.urlopen(req,timeout=60) as resp: return json.loads(resp.read())
+try:
+    apps=get('/apps?filter[bundleId]='+urllib.parse.quote('com.liujie.muse.player'))['data']
+    if not apps:
+        print("::error::ASC preflight: app com.liujie.muse.player not found"); sys.exit(1)
+    bn=os.environ['BUILD_NUMBER']
+    dup=get(f"/builds?filter[app]={apps[0]['id']}&filter[version]={bn}&limit=10")['data']
+    # Same build number on the other platform is fine; only same-platform
+    # duplicates reject. Platform needs preReleaseVersion include to tell.
+    if dup:
+        print(f"::warning::ASC already has {len(dup)} build(s) numbered {bn} "
+              "(other platform is OK; same platform will reject as duplicate)")
+    print(f"::notice::ASC preflight OK, uploading build {bn}")
+except urllib.error.HTTPError as e:
+    print(f"::error::ASC preflight HTTP {e.code}: key/issuer/.p8 mismatch or key lacks Admin role")
+    sys.exit(1)
+PYEOF
 # Force Xcode to generate fresh cloud-managed profiles at export: remove any
 # locally installed provisioning profiles so automatic signing cannot reuse
 # API-created manual profiles (which lack beta-reports-active).
@@ -394,6 +439,36 @@ for scheme_dest in $SCHEME_LIST; do
       PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /tmp/emb.plist 2>/dev/null || echo unknown)
       SIGNER=$(codesign -dvvv "$APPDIR" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
     fi
+    # Hard-assert identity: polling ASC for BUILD_NUMBER while the IPA
+    # carries a different build (injection miss) looks exactly like
+    # "upload never landed". Widget version/build must match the app
+    # or ASC rejects the delivery.
+    if [ -n "$APPDIR" ]; then
+      PB=/usr/libexec/PlistBuddy
+      IPA_BUNDLE=$($PB -c 'Print :CFBundleIdentifier' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
+      IPA_VER=$($PB -c 'Print :CFBundleShortVersionString' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
+      IPA_BUILD=$($PB -c 'Print :CFBundleVersion' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
+      echo "::notice::$scheme IPA bundle=$IPA_BUNDLE version=$IPA_VER build=$IPA_BUILD (expect com.liujie.muse.player / build $BUILD_NUMBER)"
+      if [ "$IPA_BUNDLE" != "com.liujie.muse.player" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
+        echo "::error::$scheme IPA identity mismatch bundle=$IPA_BUNDLE build=$IPA_BUILD expected build $BUILD_NUMBER; refusing to upload"
+        return 1
+      fi
+      for APPEX in "$APPDIR"/PlugIns/*.appex; do
+        [ -d "$APPEX" ] || continue
+        W_VER=$($PB -c 'Print :CFBundleShortVersionString' "$APPEX/Info.plist" 2>/dev/null || echo unknown)
+        W_BUILD=$($PB -c 'Print :CFBundleVersion' "$APPEX/Info.plist" 2>/dev/null || echo unknown)
+        W_BUNDLE=$($PB -c 'Print :CFBundleIdentifier' "$APPEX/Info.plist" 2>/dev/null || echo unknown)
+        echo "$scheme appex bundle=$W_BUNDLE version=$W_VER build=$W_BUILD"
+        if [ "$W_VER" != "$IPA_VER" ] || [ "$W_BUILD" != "$IPA_BUILD" ]; then
+          echo "::error::$scheme widget $W_BUNDLE version/build $W_VER/$W_BUILD != app $IPA_VER/$IPA_BUILD; ASC would reject, refusing to upload"
+          return 1
+        fi
+        if [ ! -f "$APPEX/embedded.mobileprovision" ]; then
+          echo "::error::$scheme widget $W_BUNDLE has no embedded provisioning profile; refusing to upload"
+          return 1
+        fi
+      done
+    fi
     echo "::notice::$scheme SIGNING $2 signer=[$SIGNER] profile=[$PROFILE_NAME] beta-reports-active=$BETA"
     echo "- $scheme $2 signer=[$SIGNER] profile=[$PROFILE_NAME] beta-reports-active=$BETA" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     if [ "$BETA" != "true" ]; then
@@ -401,6 +476,12 @@ for scheme_dest in $SCHEME_LIST; do
       return 1
     fi
     echo "$IPA" > /tmp/current-ipa-path
+  }
+  altool_errors() { # $1=log ; print real error lines only. Success output
+    # says "No errors uploading/validating" (contains 'errors'!) and Apple
+    # warnings carry ITMS codes without rejecting the delivery; matching
+    # either would fail a good upload (or block it at validate).
+    grep -iE "ERROR:|ITMS-[0-9]+|error:" "$1" 2>/dev/null | grep -viE "no errors|warning" || true
   }
   upload_ipa() { # $1=ipa ; altool exit code alone is unreliable (false-green
     # runs #18/#21: exit 0 but build never appeared in ASC). Require an
@@ -412,8 +493,8 @@ for scheme_dest in $SCHEME_LIST; do
     VAL_RC=$?
     set -e
     tail -20 "/tmp/$scheme-validate.log"
-    if [ "$VAL_RC" -ne 0 ] || grep -qiE "ERROR|ITMS-[0-9]+" "/tmp/$scheme-validate.log"; then
-      grep -iE "ERROR|ITMS" "/tmp/$scheme-validate.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme validate: $line"; done
+    if [ "$VAL_RC" -ne 0 ] || [ -n "$(altool_errors "/tmp/$scheme-validate.log")" ]; then
+      altool_errors "/tmp/$scheme-validate.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme validate: $line"; done
       echo "::error::$scheme altool validation failed (rc=$VAL_RC); not uploading"
       return 1
     fi
@@ -425,8 +506,8 @@ for scheme_dest in $SCHEME_LIST; do
     ALTOOL_RC=$?
     set -e
     tail -20 "/tmp/$scheme-upload.log"
-    if grep -qiE "ERROR|ITMS-[0-9]+" "/tmp/$scheme-upload.log"; then
-      grep -iE "ERROR|ITMS" "/tmp/$scheme-upload.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme upload: $line"; done
+    if [ -n "$(altool_errors "/tmp/$scheme-upload.log")" ]; then
+      altool_errors "/tmp/$scheme-upload.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme upload: $line"; done
       echo "::error::$scheme altool reported errors (rc=$ALTOOL_RC); upload NOT confirmed"
       return 1
     fi
@@ -434,7 +515,7 @@ for scheme_dest in $SCHEME_LIST; do
       echo "::error::$scheme altool exited $ALTOOL_RC; upload NOT confirmed"
       return 1
     fi
-    if ! grep -qiE "No errors uploading|UPLOAD SUCCEEDED|Successfully uploaded" "/tmp/$scheme-upload.log"; then
+    if ! grep -qiE "No errors uploading|succeeded with no errors|UPLOAD SUCCEEDED|Successfully uploaded|upload succeeded" "/tmp/$scheme-upload.log"; then
       echo "::error::$scheme altool output has no success phrase; upload NOT confirmed (false-green guard)"
       return 1
     fi
@@ -620,10 +701,10 @@ try:
               f"autoAll={ga.get('hasAccessToAllBuilds')} testers=[{tinfo}]")
 
     # Future builds available to the group automatically (internal groups only).
-    auto_access = False
+    auto_groups = set()
     for g in target_groups:
         if g['attributes'].get('hasAccessToAllBuilds'):
-            auto_access = True
+            auto_groups.add(g['id'])
             continue
         if not g['attributes'].get('isInternalGroup'):
             continue
@@ -631,7 +712,7 @@ try:
             api('PATCH', f"/betaGroups/{g['id']}", {'data': {
                 'type': 'betaGroups', 'id': g['id'],
                 'attributes': {'hasAccessToAllBuilds': True}}})
-            auto_access = True
+            auto_groups.add(g['id'])
             print(f"hasAccessToAllBuilds enabled for '{g['attributes'].get('name')}'")
         except ASCError as e:
             print(f"::warning::could not enable hasAccessToAllBuilds for "
@@ -690,7 +771,8 @@ try:
     # Export compliance, if Apple still asks despite the Info.plist key.
     for platform in PLATFORMS:
         b = builds[platform]
-        if b['beta'].get('internalBuildState') == 'MISSING_EXPORT_COMPLIANCE' and b['beta_id']:
+        if (b['beta'].get('internalBuildState') == 'MISSING_EXPORT_COMPLIANCE'
+                or b['beta'].get('usesNonExemptEncryption') is None) and b['beta_id']:
             try:
                 api('PATCH', f"/buildBetaDetails/{b['beta_id']}", {'data': {
                     'type': 'buildBetaDetails', 'id': b['beta_id'],
@@ -718,10 +800,34 @@ try:
                 existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
                 if bid in {x['id'] for x in existing}:
                     print(f"{platform} build {BUILD_NUMBER} confirmed in group '{gname}'")
-                elif auto_access and e.code == 422:
+                elif gid in auto_groups and e.code == 422:
                     print(f"::notice::{platform} add to '{gname}' 422 (auto-access already covers build {BUILD_NUMBER})")
                 else:
                     fail(f"{platform} build {BUILD_NUMBER} could not be added to '{gname}': {e}")
+    # Green must mean installable, not just VALID+in-group: re-check the
+    # internal beta state after compliance/group steps.
+    for _try in range(10):
+        items, included = get_all(
+            f'/builds?filter[app]={app_id}&filter[version]={BUILD_NUMBER}'
+            '&include=preReleaseVersion,buildBetaDetail&limit=200')
+        prv2 = {x['id']: x['attributes'] for x in included if x['type'] == 'preReleaseVersions'}
+        beta2 = {x['id']: x['attributes'] for x in included if x['type'] == 'buildBetaDetails'}
+        ready = {}
+        for b in items:
+            rel = (b.get('relationships') or {})
+            pid = ((rel.get('preReleaseVersion') or {}).get('data') or {}).get('id')
+            plat = (prv2.get(pid) or {}).get('platform')
+            if plat in PLATFORMS:
+                bid2 = ((rel.get('buildBetaDetail') or {}).get('data') or {}).get('id')
+                ready[plat] = (beta2.get(bid2) or {}).get('internalBuildState')
+        if all(ready.get(p) in ('READY_FOR_BETA_TESTING', 'IN_BETA_TESTING') for p in PLATFORMS):
+            break
+        print(f"internal beta state not ready yet: {ready}")
+        time.sleep(60)
+    else:
+        fail(f"build {BUILD_NUMBER} VALID and in group but internal state "
+             f"not ready for testing: {ready}")
+    print(f"::notice::build {BUILD_NUMBER} internal state ready: {ready}")
     print(f"::notice::build {BUILD_NUMBER} ({PLATFORMS_LABEL}) is in internal group '{group_name}' - "
           "install/update from TestFlight, no manual step needed")
 except ASCError as e:
