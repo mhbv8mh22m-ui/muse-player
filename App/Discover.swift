@@ -25,13 +25,16 @@ struct DiscoverView: View {
     @State private var hasMore = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// 头图收矮（真机反馈顶部空白太多）：手机 300，
-    /// 海报墙首屏多露一截；电视保持大图。
+    /// 沉浸式头图（真机反馈）：大海报填满上部，
+    /// 手机 480 高贴顶铺满（含状态栏下），「发现」透明大字
+    /// 与控件浮在海报上；电视保持大图。
     private var heroHeight: CGFloat {
         #if os(tvOS)
         return 430
+        #elseif os(macOS)
+        return 420
         #else
-        return 300
+        return 480
         #endif
     }
 
@@ -75,50 +78,24 @@ struct DiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("", selection: $source) {
-                    Text("豆瓣热门").tag("douban")
-                    Text("TMDB 趋势").tag("tmdb")
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 12)
-                .padding(.top, 2)
-                .padding(.bottom, 4)
-
-                HStack(spacing: 8) {
-                    ForEach([("grid2", "大海报"), ("grid3", "三列"),
-                             ("grid4", "四列"), ("list", "列表")],
-                            id: \.0) { value, label in
-                        Button(label) { layout = value }
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 12).padding(.vertical, 5)
-                            .background(layout == value
-                                        ? Theme.amber : Color.black.opacity(0.05),
-                                        in: Capsule())
-                            .foregroundStyle(layout == value ? .black : .primary)
-                            .buttonStyle(.droplet)
-                    }
-                    Spacer()
-                    Menu {
-                        Button("热度排序") { sort = "hot" }
-                        Button("评分排序") { sort = "rating" }
-                        Button("年份排序") { sort = "year" }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .foregroundStyle(Theme.amber)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 2)
-
+            ZStack(alignment: .top) {
+              // 海报还没出来时垫一层暖色底，透明大字不浮在白底上
+              if sortedItems.isEmpty {
+                  Theme.amberGradient
+                      .frame(height: 340)
+                      #if os(iOS)
+                      .ignoresSafeArea(.container, edges: .top)
+                      #endif
+              }
+              Group {
                 if loading {
                     ScrollView {
                         PosterWallSkeleton(label: "海报加载中…")
-                            .padding(.top, 4)
+                            .padding(.top, 170)
                     }
                 } else if let error {
                     EmptyHint(title: "加载失败", message: error)
+                        .padding(.top, 170)
                 } else {
                     ScrollView {
                       LazyVStack(spacing: 0) {
@@ -130,11 +107,17 @@ struct DiscoverView: View {
                                         CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                             image.resizable().scaledToFill()
                                         } placeholder: { Theme.amberGradient }
+                                        .frame(maxWidth: .infinity)
                                         .frame(height: heroHeight)
                                         .clipped()
                                         LinearGradient(
                                             colors: [.clear, .black.opacity(0.82)],
                                             startPoint: .center, endPoint: .bottom)
+                                        // 顶部压暗：「发现」透明大字与
+                                        // 玻璃控件浮在海报上也看得清
+                                        LinearGradient(
+                                            colors: [.black.opacity(0.5), .clear],
+                                            startPoint: .top, endPoint: .center)
                                         VStack(spacing: 6) {
                                             Text(item.title)
                                                 .font(.title.bold())
@@ -220,12 +203,20 @@ struct DiscoverView: View {
                       }
                       }
                     }
+                    #if os(iOS)
+                    // 头图贴顶铺满，连状态栏下一起填
+                    .ignoresSafeArea(.container, edges: .top)
+                    #endif
                 }
+              }
+              headerOverlay
             }
             .cinemaBackground()
             .navigationTitle("发现")
-            #if !os(macOS)
-            // 小标题栏：大标题占一整块空白，压缩给海报墙。
+            #if os(iOS)
+            // 不要标题栏：「发现」透明大字直接浮在海报墙里
+            .toolbar(.hidden, for: .navigationBar)
+            #elseif !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .onChange(of: layout) { _, _ in posterPage = 0 }
@@ -253,6 +244,67 @@ struct DiscoverView: View {
             }
             .task(id: source) { await load() }
         }
+    }
+
+    /// 浮在海报墙上的头部：「发现」透明大字 + 玻璃控件。
+    /// 不占布局高度，头图从屏幕最顶端开始铺；
+    /// 滚动时它浮在海报上（玻璃底保证可读）。
+    private var headerOverlay: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                Text("发现")
+                    .font(.system(size: 56, weight: .black,
+                                  design: .rounded))
+                    .tracking(8)
+                    .foregroundStyle(.white.opacity(0.38))
+                    .shadow(color: .black.opacity(0.35),
+                            radius: 6, y: 2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Menu {
+                    Button("热度排序") { sort = "hot" }
+                    Button("评分排序") { sort = "rating" }
+                    Button("年份排序") { sort = "year" }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.headline)
+                        .foregroundStyle(Theme.amber)
+                        .padding(10)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .padding(.top, 10)
+            }
+            Picker("", selection: $source) {
+                Text("豆瓣热门").tag("douban")
+                Text("TMDB 趋势").tag("tmdb")
+            }
+            .pickerStyle(.segmented)
+            .padding(4)
+            .background(.ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 8) {
+                ForEach([("grid2", "大海报"), ("grid3", "三列"),
+                         ("grid4", "四列"), ("list", "列表")],
+                        id: \.0) { value, label in
+                    Button(label) { layout = value }
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(layout == value
+                                    ? Theme.amber
+                                    : Color.white.opacity(0.22),
+                                    in: Capsule())
+                        .foregroundStyle(layout == value
+                                         ? .black : .white)
+                        .buttonStyle(.droplet)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 2)
+        // 玻璃控件在深色海报上按深色渲染，字才看得清
+        .environment(\.colorScheme, .dark)
     }
 
     /// Large-poster wall as pages: swipe, tap prev/next, or tap a dot.
