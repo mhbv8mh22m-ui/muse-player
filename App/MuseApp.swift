@@ -29,12 +29,12 @@ struct MuseApp: App {
     /// input can clear the floating glass bar (taller now that
     /// tab labels are a size larger) instead of hiding under it.
     private var bottomBarClearance: CGFloat {
-        // 底栏已缩小（图标 20 + 11pt 标签），实际高约 58；
-        // 68 留足不藏最后一行又不浪费屏。tvOS 焦点放大后更高，多留一点。
+        // 底栏再缩小（图标 18 + 10pt 标签），实际高约 48；
+        // 56 留足不藏最后一行又不浪费屏。tvOS 焦点放大后更高，多留一点。
         #if os(tvOS)
         return 110
         #else
-        return tabBarHidden ? 14 : 68
+        return tabBarHidden ? 14 : 56
         #endif
     }
 
@@ -215,14 +215,14 @@ struct GlassTabBar: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 5)
-        .padding(.bottom, 5)
+        .padding(.horizontal, 6)
+        .padding(.top, 3)
+        .padding(.bottom, 3)
         // 液态玻璃底栏：strong 档底色更实，标签清楚可读，
         // 边缘聚光+通透层次跟 iOS 26/27 系统底栏一致。
-        .liquidGlass(cornerRadius: 30, interactive: true, strong: true)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
+        .liquidGlass(cornerRadius: 24, interactive: true, strong: true)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 4)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
         #if os(tvOS)
         .focusSection()
