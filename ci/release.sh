@@ -55,8 +55,13 @@ AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_K
 for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS"; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
   echo "=== Archiving $scheme ==="
-  xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
-    -archivePath "/tmp/$scheme.xcarchive" -allowProvisioningUpdates $AUTH archive
+  if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
+    -archivePath "/tmp/$scheme.xcarchive" -allowProvisioningUpdates -allowProvisioningDeviceRegistration $AUTH archive > "/tmp/$scheme-archive.log" 2>&1; then
+    tail -100 "/tmp/$scheme-archive.log"
+    grep -iE "error:|failed|provisioning|signing|entitlement" "/tmp/$scheme-archive.log" | tail -20 | while IFS= read -r line; do echo "::error::$scheme archive: $line"; done
+    exit 65
+  fi
+  tail -20 "/tmp/$scheme-archive.log"
   cat > /tmp/exportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -71,7 +76,12 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 </dict></plist>
 PLIST
   echo "=== Uploading $scheme to TestFlight ==="
-  xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
-    -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH
+  if ! xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
+    -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH > "/tmp/$scheme-export.log" 2>&1; then
+    tail -100 "/tmp/$scheme-export.log"
+    grep -iE "error:|failed|provisioning|signing|entitlement|upload" "/tmp/$scheme-export.log" | tail -20 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
+    exit 65
+  fi
+  tail -20 "/tmp/$scheme-export.log"
 done
 echo "ALL UPLOADED - builds now process in App Store Connect (usually 5-30 min), then add internal testers under TestFlight"
