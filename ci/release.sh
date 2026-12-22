@@ -348,10 +348,10 @@ echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $T
 #     runner, so 'automatic' export could reuse them (API-created App
 #     Store profiles lack beta-reports-active -> build shows in
 #     TestFlight but install fails), and every run churned/revoked
-#     distribution certs. Export now goes to a local IPA, the signer +
-#     beta-reports-active are verified in one ::notice:: per scheme,
-#     then altool uploads. Routine diagnostics no longer use ::notice::
-#     (annotation cap hid the signing path in run #17).
+#     distribution certs. Cloud export is destination=upload direct
+#     (1.0 style; see export block below). Routine diagnostics no
+#     longer use ::notice:: (annotation cap hid the signing path in
+#     run #17).
 xcodegen generate
 # Fail fast: prove ASC key/issuer/.p8 work and this build number is not
 # already in ASC (duplicate = guaranteed rejection after a long archive).
@@ -384,6 +384,20 @@ try:
     if dup:
         print(f"::warning::ASC already has {len(dup)} build(s) numbered {bn} "
               "(other platform is OK; same platform will reject as duplicate)")
+    # Certificate inventory annotation: falsify the "cloud-signing cert was
+    # revoked by an early manual-signing run and Xcode keeps reusing it"
+    # theory. Revoked certs do not appear in this list; if no DISTRIBUTION
+    # cert is listed, cloud signing must mint a fresh one at export.
+    try:
+        certs=get('/certificates?limit=200')['data']
+        desc=[]
+        for c in certs:
+            a=c['attributes']
+            desc.append(f"{a.get('certificateType')}:{a.get('displayName')}"
+                        f":exp={a.get('expirationDate')}:serial={a.get('serialNumber')}")
+        print(f"::notice::CERTS count={len(certs)} ["+'; '.join(desc)+"]")
+    except Exception as e:
+        print(f"::warning::certificate list failed: {e}")
     print(f"::notice::ASC preflight OK, uploading build {bn}")
 except urllib.error.HTTPError as e:
     print(f"::error::ASC preflight HTTP {e.code}: key/issuer/.p8 mismatch or key lacks Admin role")
@@ -439,10 +453,15 @@ for scheme_dest in $SCHEME_LIST; do
   # altool platform enum is appletvos, NOT tvos (invalid -t value made
   # tvOS uploads fail to land while the run still went green pre-guard).
   if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE_NAME="Muse One tvOS App Store"; ALTOOL_TYPE=appletvos; else APP_PROFILE_NAME="Muse One iOS App Store"; ALTOOL_TYPE=ios; fi
-  # Export to a local IPA first (not destination=upload) so we can verify
-  # the actual signer + beta-reports-active entitlement before uploading.
-  # A build without beta-reports-active processes VALID and shows in
-  # TestFlight but refuses to install ("app not available").
+  # Cloud export is destination=upload direct (1.0 build 1 style), NOT
+  # export-to-local-IPA + altool. Build 411 proved package/entitlements/
+  # group/tester/internal-state all healthy yet install still refused;
+  # the only remaining pipeline difference from the one installable build
+  # was local-IPA + altool vs Xcode direct upload. Trade-off: no local IPA
+  # to inspect signer/beta-reports-active before upload; instead require
+  # xcodebuild's explicit upload-success output below and rely on the
+  # ASC VALID + internal-ready gate after upload (fail closed).
+  # inspect_ipa/upload_ipa remain for the manual-signing fallback only.
   inspect_ipa() { # $1=export dir, $2=label ; prints one ::notice:: with signer+beta
     IPA=$(find "$1" -maxdepth 1 -name '*.ipa' | head -1)
     if [ -z "$IPA" ]; then echo "::error::$scheme $2 export produced no IPA"; return 1; fi
@@ -570,7 +589,7 @@ for scheme_dest in $SCHEME_LIST; do
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>method</key><string>app-store-connect</string>
-<key>destination</key><string>export</string>
+<key>destination</key><string>upload</string>
 <key>teamID</key><string>$TEAM_ID</string>
 <key>signingStyle</key><string>automatic</string>
 <key>uploadSymbols</key><false/>
@@ -578,18 +597,41 @@ for scheme_dest in $SCHEME_LIST; do
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
-  echo "=== Exporting $scheme (cloud signing) ==="
+  echo "=== Exporting+uploading $scheme (cloud signing, destination=upload) ==="
   rm -rf "/tmp/$scheme-export"
   if xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
     -exportPath "/tmp/$scheme-export" \
     -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH > "/tmp/$scheme-export.log" 2>&1; then
     tail -20 "/tmp/$scheme-export.log"
-    inspect_ipa "/tmp/$scheme-export" "cloud" || exit 65
-    upload_ipa "$(cat /tmp/current-ipa-path)" || exit 65
-    echo "$scheme uploaded with cloud signing"
-    continue
+    # Fail closed: exit 0 alone is not proof (false-green history).
+    # Xcode direct upload prints an explicit success line; without it,
+    # do not claim upload and do not fall through to manual fallback
+    # (the build may already have landed; a second upload of the same
+    # build number would be rejected as duplicate and muddy diagnosis).
+    if grep -qiE "Upload succeeded|UPLOAD SUCCEEDED|Successfully uploaded|No errors uploading" "/tmp/$scheme-export.log"; then
+      echo "::notice::$scheme SIGNING cloud destination=upload UPLOAD confirmed by xcodebuild success output"
+      echo "$scheme uploaded with cloud signing (destination=upload)"
+      continue
+    fi
+    echo "::error::$scheme xcodebuild export exited 0 but no upload-success phrase in log; upload NOT confirmed (false-green guard)"
+    grep -iE "error:|ITMS|upload" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
+    exit 65
   fi
-  echo "::warning::$scheme cloud-signed export failed; falling back to manual signing"
+  tail -20 "/tmp/$scheme-export.log"
+  # Only fall back to manual signing when cloud export failed at the
+  # signing/provisioning stage (nothing uploaded). Any other failure
+  # (validation/upload/ITMS) may mean the build already landed; stop
+  # instead of re-uploading the same build number via altool.
+  if grep -qiE "Upload succeeded|UPLOAD SUCCEEDED|Successfully uploaded" "/tmp/$scheme-export.log"; then
+    echo "::error::$scheme export reported upload success but exited nonzero; not falling back (build may have landed)"
+    exit 65
+  fi
+  if ! grep -qiE "provisioning|signing certificate|no certificate|entitlement" "/tmp/$scheme-export.log"; then
+    echo "::error::$scheme cloud destination=upload export failed (not a signing-stage error); not falling back to manual/altool"
+    grep -iE "error:|ITMS|validation|upload" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
+    exit 65
+  fi
+  echo "::warning::$scheme cloud-signed export failed at signing stage; falling back to manual signing"
   grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::warning::$scheme cloud export: $line"; done
   setup_manual_signing
   # Widget profile only exists/is needed for iOS; referencing it in a
