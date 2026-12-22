@@ -385,9 +385,19 @@ struct GroupPlanRequest: Equatable {
 
 // MARK: 智能选核（系统核 / VLC + 说明）
 
-enum PlaybackKernelChoice: String, Equatable {
+enum PlaybackKernelChoice: String, Equatable, Hashable {
     case system = "系统核"
     case vlc = "VLC 核"
+    case strong = "强核 mpv"
+
+    /// 设置值（playbackKernel / kernelOverride）映射。
+    var preferenceValue: String {
+        switch self {
+        case .system: return "av"
+        case .vlc: return "vlc"
+        case .strong: return "strong"
+        }
+    }
 }
 
 struct PlaybackKernelDecision: Equatable {
@@ -451,12 +461,18 @@ enum SmartKernel {
         let format = ext.isEmpty ? "流媒体" : ext.uppercased()
 
         if preference == "strong" {
-            // 强核规划中（见 KERNEL.md）：如实说明，先用自动双核。
+            #if os(macOS)
+            // Mac 版暂未链接 MPVKit（与 VLC 核同范围：iPhone/Apple TV）。
             var auto = decide(urlString: urlString, preference: "auto",
                               isLiveHint: isLiveHint)
-            auto.reason = "强核还在规划中，先用自动双核："
+            auto.reason = "Mac 版强核还没装，先用自动选核："
                 + auto.reason
             return auto
+            #else
+            return .init(choice: .strong, formatLabel: format,
+                         reason: "你在设置里手动选了强核 mpv：ASS 特效字幕、杜比视界映射、多音轨最强；想省电和用画中画可切回自动。",
+                         isLive: isLive)
+            #endif
         }
         if preference == "vlc" {
             return .init(choice: .vlc, formatLabel: format,
@@ -468,11 +484,19 @@ enum SmartKernel {
                          reason: "你在设置里手动选了系统核，省电、支持画中画和 AirPlay；播不了的格式切回自动即可。",
                          isLive: isLive)
         }
+        #if !os(macOS)
         if lower.contains(".ass") || lower.contains("ass字幕") {
-            return .init(choice: .vlc, formatLabel: format,
-                         reason: "带 ASS 特效字幕，VLC 核渲染更完整，自动用 VLC 核。",
+            return .init(choice: .strong, formatLabel: format,
+                         reason: "带 ASS 特效字幕，强核 mpv 用 libass 原生渲染特效，自动用强核。",
                          isLive: isLive)
         }
+        if ["dolby vision", "dolbyvision", "dovi", "dvhe"]
+            .contains(where: lower.contains) {
+            return .init(choice: .strong, formatLabel: format,
+                         reason: "杜比视界片源，强核 mpv 的色调映射更准，自动用强核。",
+                         isLive: isLive)
+        }
+        #endif
         if lower.hasPrefix("rtmp") || lower.hasPrefix("rtsp")
             || lower.hasPrefix("udp") || lower.hasPrefix("rtp") {
             return .init(choice: .vlc, formatLabel: "直播协议",
