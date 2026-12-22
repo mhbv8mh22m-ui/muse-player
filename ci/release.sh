@@ -466,6 +466,12 @@ for scheme_dest in $SCHEME_LIST; do
       IPA_VER=$($PB -c 'Print :CFBundleShortVersionString' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
       IPA_BUILD=$($PB -c 'Print :CFBundleVersion' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
       echo "::notice::$scheme IPA bundle=$IPA_BUNDLE version=$IPA_VER build=$IPA_BUILD (expect com.liujie.muse.player / build $BUILD_NUMBER)"
+      IPA_ENCRYPTION=$($PB -c 'Print :ITSAppUsesNonExemptEncryption' "$APPDIR/Info.plist" 2>/dev/null || echo MISSING)
+      echo "::notice::$scheme IPA ITSAppUsesNonExemptEncryption=$IPA_ENCRYPTION (expect false)"
+      if [ "$IPA_ENCRYPTION" != "false" ]; then
+        echo "::error::$scheme IPA ITSAppUsesNonExemptEncryption=$IPA_ENCRYPTION; export compliance would block TestFlight, refusing to upload"
+        return 1
+      fi
       if [ "$IPA_BUNDLE" != "com.liujie.muse.player" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
         echo "::error::$scheme IPA identity mismatch bundle=$IPA_BUNDLE build=$IPA_BUILD expected build $BUILD_NUMBER; refusing to upload"
         return 1
@@ -807,18 +813,66 @@ try:
               f"external={b['beta'].get('externalBuildState')} "
               f"autoNotify={b['beta'].get('autoNotifyEnabled')} "
               f"nonExemptEncryption={b['beta'].get('usesNonExemptEncryption')}")
-    # Export compliance, if Apple still asks despite the Info.plist key.
-    for platform in PLATFORMS:
-        b = builds[platform]
-        if (b['beta'].get('internalBuildState') == 'MISSING_EXPORT_COMPLIANCE'
-                or b['beta'].get('usesNonExemptEncryption') is None) and b['beta_id']:
+    # Export compliance: only PATCH when Apple actually says it is
+    # missing. Build 411 died here with HTTP 409: Info.plist already
+    # declares ITSAppUsesNonExemptEncryption=false, so usesNonExemptEncryption
+    # can read None while internal state is fine, and ASC rejects a
+    # redundant PATCH with 409. That fatal exit also skipped group/tester/
+    # internal-state diagnostics. Now: patch only on
+    # MISSING_EXPORT_COMPLIANCE, treat 409 as "already answered" after a
+    # re-fetch, and never abort here - the internal-ready gate below is
+    # the hard check that compliance truly cleared.
+    def asc_error_summary(e):
+        try:
+            errs = json.loads(str(e).split(': ', 1)[1]).get('errors') or []
+            return '; '.join(
+                f"{x.get('code','?')} {x.get('title','')} {x.get('detail','')}".strip()
+                for x in errs) or str(e)[:300]
+        except Exception:
+            return ' '.join(str(e).split())[:300]
+    def refresh_beta(platform):
+        items, included = get_all(
+            f'/builds?filter[app]={app_id}&filter[version]={BUILD_NUMBER}'
+            '&include=preReleaseVersion,buildBetaDetail&limit=200')
+        prv = {x['id']: x['attributes'] for x in included if x['type'] == 'preReleaseVersions'}
+        beta = {x['id']: x['attributes'] for x in included if x['type'] == 'buildBetaDetails'}
+        for b in items:
+            rel = (b.get('relationships') or {})
+            pid = ((rel.get('preReleaseVersion') or {}).get('data') or {}).get('id')
+            if (prv.get(pid) or {}).get('platform') == platform:
+                bid = ((rel.get('buildBetaDetail') or {}).get('data') or {}).get('id')
+                return bid, beta.get(bid) or {}
+        return None, {}
+    def answer_compliance(platform, beta_id, beta_attrs):
+        if beta_attrs.get('internalBuildState') != 'MISSING_EXPORT_COMPLIANCE':
+            print(f"::notice::{platform} export compliance not missing "
+                  f"(internal={beta_attrs.get('internalBuildState')} "
+                  f"nonExemptEncryption={beta_attrs.get('usesNonExemptEncryption')}); no PATCH")
+            return
+        if not beta_id:
+            print(f"::warning::{platform} MISSING_EXPORT_COMPLIANCE but no buildBetaDetail id")
+            return
+        for attempt in range(3):
             try:
-                api('PATCH', f"/buildBetaDetails/{b['beta_id']}", {'data': {
-                    'type': 'buildBetaDetails', 'id': b['beta_id'],
+                api('PATCH', f"/buildBetaDetails/{beta_id}", {'data': {
+                    'type': 'buildBetaDetails', 'id': beta_id,
                     'attributes': {'usesNonExemptEncryption': False}}})
-                print(f"{platform} export compliance answered (no non-exempt encryption)")
+                print(f"::notice::{platform} export compliance answered (no non-exempt encryption)")
+                return
             except ASCError as e:
-                fail(f"{platform} export compliance update failed: {e}")
+                _, fresh = refresh_beta(platform)
+                if fresh.get('internalBuildState') != 'MISSING_EXPORT_COMPLIANCE':
+                    print(f"::notice::{platform} compliance PATCH {e.code} but state now "
+                          f"internal={fresh.get('internalBuildState')} "
+                          f"nonExemptEncryption={fresh.get('usesNonExemptEncryption')}; already answered")
+                    return
+                print(f"::warning::{platform} compliance PATCH attempt {attempt+1} "
+                      f"HTTP {e.code}: {asc_error_summary(e)}")
+                time.sleep(30)
+        print(f"::warning::{platform} export compliance still missing after PATCH retries; "
+              "internal-ready gate below will fail with the exact state")
+    for platform in PLATFORMS:
+        answer_compliance(platform, builds[platform]['beta_id'], builds[platform]['beta'])
 
     # Explicitly add the selected build(s) to every internal group (idempotent).
     # Run #25 / build 351: POST relationships/builds to a group with
@@ -892,7 +946,11 @@ try:
                 ready[plat] = (beta2.get(bid2) or {}).get('internalBuildState')
         if all(ready.get(p) in ('READY_FOR_BETA_TESTING', 'IN_BETA_TESTING') for p in PLATFORMS):
             break
-        print(f"internal beta state not ready yet: {ready}")
+        print(f"::notice::build {BUILD_NUMBER} internal beta state not ready yet: {ready}")
+        for p in PLATFORMS:
+            if ready.get(p) == 'MISSING_EXPORT_COMPLIANCE':
+                bid3, attrs3 = refresh_beta(p)
+                answer_compliance(p, bid3, attrs3)
         time.sleep(60)
     else:
         fail(f"build {BUILD_NUMBER} VALID and in group but internal state "
