@@ -763,11 +763,30 @@ extension MuseTests {
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 9), 15)
         XCTAssertGreaterThan(ReconnectPolicy.maxAttempts(isLive: true),
                              ReconnectPolicy.maxAttempts(isLive: false))
-        // VLC 失败换系统核：只对系统核主场格式值得换。
+        // 三级换核链：VLC 失败先换强核（覆盖广），强核再失败
+        // 才绕回系统核且只挑主场格式；试过的核不回头防循环。
         XCTAssertTrue(KernelFallbackPlanner.otherKernelCanPlay(
-            urlString: "https://x.test/a.mp4", current: .vlc))
-        XCTAssertFalse(KernelFallbackPlanner.otherKernelCanPlay(
             urlString: "https://x.test/a.mkv", current: .vlc))
+        if case .switchKernel(let to, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .vlc, preference: "auto",
+                failure: .unsupported, attempt: 0, isLive: false,
+                otherKernelCanPlay: true, tried: [.system]) {
+            XCTAssertEqual(to, .strong)
+        } else { XCTFail("VLC 播不了应自动换强核") }
+        XCTAssertEqual(KernelFallbackPlanner.nextKernel(
+            current: .strong, tried: [.system, .vlc, .strong]), nil)
+        if case .giveUp = KernelFallbackPlanner.nextAction(
+            current: .strong, preference: "auto",
+            failure: .unsupported, attempt: 0, isLive: false,
+            otherKernelCanPlay: true, tried: [.system, .vlc]) {
+        } else { XCTFail("三核都试过应放弃，不无限循环") }
+        // 手动强核不擅自换，只提示。
+        if case .giveUp = KernelFallbackPlanner.nextAction(
+            current: .strong, preference: "strong",
+            failure: .unsupported, attempt: 0, isLive: false,
+            otherKernelCanPlay: true) {
+        } else { XCTFail("手动强核不应自动换核") }
     }
 
     func testStallEscalationAndBuffer() {
@@ -814,14 +833,26 @@ extension MuseTests {
             isLiveHint: true).isLive, true)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mp4").isLive, false)
-        // 强核规划中：选了也如实说明并回退自动双核，不假装已接入。
+        // 强核已接入（mpv/MPVKit LGPL）：手动选强核真走强核；
+        // Mac 版未链接 MPVKit，如实回退自动（与 VLC 核同范围）。
         let strong = SmartKernel.decide(
             urlString: "https://x.test/a.mkv", preference: "strong")
+        #if os(macOS)
         XCTAssertEqual(strong.choice, .vlc)
-        XCTAssertTrue(strong.reason.contains("规划中"))
+        #else
+        XCTAssertEqual(strong.choice, .strong)
+        // ASS 特效字幕 / 杜比视界自动走强核，其余格式不抢。
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mkv?sub=b.ass").choice, .strong)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/Movie.Dolby.Vision.mkv").choice,
+            .strong)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mkv").choice, .vlc)
+        #endif
         XCTAssertEqual(
             PlaybackKernelRegistry.descriptor(id: "strong")?.isAvailable,
-            false)
+            true)
         XCTAssertEqual(
             PlaybackKernelRegistry.descriptor(id: "vlc")?.isAvailable,
             true)
