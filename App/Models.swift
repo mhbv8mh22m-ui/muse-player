@@ -315,8 +315,21 @@ struct HistoryEntry: Codable, Identifiable {
     var episodeURL: String
     var positionSeconds: Double
     var updatedAt: Date
+    /// 本集总时长（秒）；旧记录没有，进度百分比就不显示，
+    /// 不拿估算值糊弄。播放时由各内核回调补齐。
+    var durationSeconds: Double?
 
     var id: String { episodeURL }
+
+    /// 真实观看进度 0...1；总时长未知时 nil。
+    var progressFraction: Double? {
+        guard let durationSeconds, durationSeconds > 30 else { return nil }
+        return min(1, max(0, positionSeconds / durationSeconds))
+    }
+
+    var progressPercentText: String? {
+        progressFraction.map { "\(Int(($0 * 100).rounded()))%" }
+    }
 }
 
 // MARK: - Flexible decoding helpers (CMS APIs mix strings and numbers)
