@@ -113,6 +113,8 @@ targets:
       path: Generated/Muse-tvOS.entitlements
       properties:
         com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
+        com.apple.security.application-groups:
+          - group.com.liujie.muse
     info:
       path: Generated/Muse-tvOS-Info.plist
       properties:
