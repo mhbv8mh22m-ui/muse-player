@@ -25,6 +25,16 @@ struct DiscoverView: View {
     @State private var hasMore = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 头图收矮（真机反馈顶部空白太多）：手机 300，
+    /// 海报墙首屏多露一截；电视保持大图。
+    private var heroHeight: CGFloat {
+        #if os(tvOS)
+        return 430
+        #else
+        return 300
+        #endif
+    }
+
     /// Large-poster wall pages: 4 posters (2 x 2) per page,
     /// matching the web demo's paging poster wall.
     private var posterPages: [[DiscoverItem]] {
@@ -71,7 +81,9 @@ struct DiscoverView: View {
                     Text("TMDB 趋势").tag("tmdb")
                 }
                 .pickerStyle(.segmented)
-                .padding()
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+                .padding(.bottom, 4)
 
                 HStack(spacing: 8) {
                     ForEach([("grid2", "大海报"), ("grid3", "三列"),
@@ -80,7 +92,7 @@ struct DiscoverView: View {
                         Button(label) { layout = value }
                             .font(.subheadline.weight(.bold))
                             .lineLimit(1)
-                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
                             .background(layout == value
                                         ? Theme.amber : Color.black.opacity(0.05),
                                         in: Capsule())
@@ -97,13 +109,13 @@ struct DiscoverView: View {
                             .foregroundStyle(Theme.amber)
                     }
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 2)
 
                 if loading {
                     ScrollView {
                         PosterWallSkeleton(label: "海报加载中…")
-                            .padding(.top, 12)
+                            .padding(.top, 4)
                     }
                 } else if let error {
                     EmptyHint(title: "加载失败", message: error)
@@ -118,14 +130,14 @@ struct DiscoverView: View {
                                         CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                             image.resizable().scaledToFill()
                                         } placeholder: { Theme.amberGradient }
-                                        .frame(height: 430)
+                                        .frame(height: heroHeight)
                                         .clipped()
                                         LinearGradient(
                                             colors: [.clear, .black.opacity(0.82)],
                                             startPoint: .center, endPoint: .bottom)
                                         VStack(spacing: 6) {
                                             Text(item.title)
-                                                .font(.largeTitle.bold())
+                                                .font(.title.bold())
                                                 .foregroundStyle(.white)
                                                 .multilineTextAlignment(.center)
                                                 .lineLimit(2)
@@ -145,7 +157,7 @@ struct DiscoverView: View {
                                                             in: Capsule())
                                                 .foregroundStyle(Theme.amber)
                                         }
-                                        .padding(.bottom, 36)
+                                        .padding(.bottom, 20)
                                     }
                                     .tag(index)
                                 }
@@ -155,8 +167,7 @@ struct DiscoverView: View {
                             #else
                             .tabViewStyle(.page(indexDisplayMode: .always))
                             #endif
-                            // 430：首屏完整露出头图+标题+页点
-                            .frame(height: 430)
+                            .frame(height: heroHeight)
                         }
                       if layout == "grid2" && !sortedItems.isEmpty {
                         pagedPosterWall
@@ -187,7 +198,8 @@ struct DiscoverView: View {
                             }
                         }
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
+                        .padding(.top, 2)
+                        .padding(.bottom, 6)
                       } else {
                         LazyVGrid(columns: columns,
                                   spacing: 6) {
@@ -198,7 +210,8 @@ struct DiscoverView: View {
                             }
                         }
                         .padding(.horizontal, 4)
-                        .padding(.vertical, 6)
+                        .padding(.top, 2)
+                        .padding(.bottom, 6)
                       }
                       if loadingMore {
                         PosterWallSkeleton(label: "海报加载中…",
@@ -211,6 +224,10 @@ struct DiscoverView: View {
             }
             .cinemaBackground()
             .navigationTitle("发现")
+            #if !os(macOS)
+            // 小标题栏：大标题占一整块空白，压缩给海报墙。
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .onChange(of: layout) { _, _ in posterPage = 0 }
             .onChange(of: source) { _, _ in posterPage = 0 }
             .onChange(of: sort) { _, _ in posterPage = 0 }
