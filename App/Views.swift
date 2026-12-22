@@ -1885,7 +1885,7 @@ struct SettingsView: View {
 
     private func sectionCard<Dest: View>(_ title: String, _ icon: String,
                                          _ summary: String,
-                                         @ViewBuilder dest: () -> Dest) -> some View {
+                                         @ViewBuilder dest: @escaping () -> Dest) -> some View {
         // 只留主字：大图标块 + 大标题，不堆小字说明
         NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 16) {
@@ -2123,7 +2123,7 @@ struct SettingsView: View {
 
     private func linkRow<Dest: View>(_ title: String, _ icon: String,
                                      _ detail: String? = nil,
-                                     @ViewBuilder dest: () -> Dest) -> some View {
+                                     @ViewBuilder dest: @escaping () -> Dest) -> some View {
         NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon).foregroundStyle(Theme.amber)
