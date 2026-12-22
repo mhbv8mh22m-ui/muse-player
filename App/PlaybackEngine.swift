@@ -29,8 +29,8 @@ enum PlaybackKernelRegistry {
         .init(id: "vlc", name: "VLC 核", isAvailable: true,
               summary: "MKV 等怪格式与直播协议兜底",
               strengths: ["格式广", "多音轨", "内嵌字幕", "RTSP/RTMP"]),
-        .init(id: "strong", name: "强核 mpv", isAvailable: true,
-              summary: "ASS 特效字幕 / 杜比视界 / 怪格式终极兜底",
+        .init(id: "strong", name: "强核 mpv", isAvailable: false,
+              summary: "暂时停用（验证安装问题）",
               strengths: ["ASS 特效字幕", "杜比视界映射", "多音轨", "色调映射"]),
     ]
 
@@ -40,9 +40,8 @@ enum PlaybackKernelRegistry {
 
     /// 强核说明（一句话版，设置与选核说明共用）。
     static let strongKernelNote =
-        "强核是 mpv（MPVKit LGPL 版）：ASS 特效字幕和杜比视界"
-        + "自动走强核，其余保持系统/VLC 双核省电；播失败会按"
-        + "系统核 → VLC 核 → 强核逐级自动换核接着播。"
+        "强核 mpv 暂时停用（验证安装问题），现在是系统/VLC 双核；"
+        + "播失败会在系统核和 VLC 核之间自动换核接着播。"
 }
 
 // MARK: 格式覆盖说明
@@ -51,7 +50,7 @@ struct FormatCoverage: Equatable, Identifiable {
     var format: String
     var system: Bool
     var vlc: Bool
-    var strong: Bool = true
+    var strong: Bool = false
     var note: String
     var id: String { format }
 }
@@ -79,6 +78,7 @@ enum FormatCoverageTable {
     static var summaryText: String {
         rows.map { row in
             let who = row.system && row.vlc && row.strong ? "三核"
+                : row.system && row.vlc ? "系统/VLC"
                 : row.vlc && row.strong ? "VLC/强核"
                 : row.vlc ? "VLC 核" : "系统核"
             return "\(row.format)：\(who)（\(row.note)）"
@@ -121,9 +121,10 @@ enum KernelFallbackPlanner {
                            tried: Set<PlaybackKernelChoice>)
         -> PlaybackKernelChoice? {
         let ordered: [PlaybackKernelChoice]
+        // 强核停用期间换核链只在系统/VLC 双核之间走。
         switch current {
-        case .system: ordered = [.vlc, .strong]
-        case .vlc: ordered = [.strong, .system]
+        case .system: ordered = [.vlc]
+        case .vlc: ordered = [.system]
         case .strong: ordered = [.vlc, .system]
         }
         return ordered.first { !tried.contains($0) }
@@ -154,7 +155,7 @@ enum KernelFallbackPlanner {
                     message: "你手动选的\(current.rawValue)播不了这个格式，点左上角换\(other.rawValue)试试。")
             }
             return .giveUp(
-                message: "这个格式三个内核都播不了，换一条线路或换个源试试。")
+                message: "这个格式现有内核都播不了，换一条线路或换个源试试。")
         }
         if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {
             let delay = ReconnectPolicy.delay(attempt: attempt)
