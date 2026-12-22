@@ -11,14 +11,14 @@ ASC_KEY_ID=$(printf %s "$ASC_KEY_ID" | tr -d '[:space:]' | sed 's/^AuthKey_//; s
 ASC_ISSUER_ID=$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')
 TEAM_ID=$(printf %s "$TEAM_ID" | tr -d '[:space:]')
 export ASC_KEY_ID ASC_ISSUER_ID TEAM_ID
-echo "::notice::Key ID length: ${#ASC_KEY_ID} (expect 10), Issuer length: ${#ASC_ISSUER_ID} (expect 36), Team length: ${#TEAM_ID} (expect 10)"
+echo "Key ID length: ${#ASC_KEY_ID} (expect 10), Issuer length: ${#ASC_ISSUER_ID} (expect 36), Team length: ${#TEAM_ID} (expect 10)"
 # App Store Connect requires apps built with the iOS 26 SDK (Xcode 26+).
 # The macos-15 runner defaults to Xcode 16.4 but also has Xcode 26.x
 # installed; select the newest 26.x explicitly.
 XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
 if [ -n "$XCODE26" ]; then
   export DEVELOPER_DIR="$XCODE26/Contents/Developer"
-  echo "::notice::Selected $XCODE26"
+  echo "Selected $XCODE26"
 else
   echo "::error::No Xcode 26 found on this runner (App Store Connect rejects iOS 18.5 SDK builds); switch release workflow runs-on to macos-26"
   ls /Applications | grep -i xcode || true
@@ -32,8 +32,9 @@ chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
 grep -q "BEGIN PRIVATE KEY" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 || { echo "::error::ASC_PRIVATE_KEY does not look like a .p8 private key"; exit 1; }
 openssl pkey -in ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -noout 2>/dev/null || { echo "::error::ASC_PRIVATE_KEY is not a valid EC private key (paste may be truncated)"; exit 1; }
 echo "Private key parses OK."
-# Manual signing via ASC API: automatic signing cannot create a tvOS
-# profile when the team has no registered devices.
+# Manual signing via ASC API, FALLBACK ONLY (see signing strategy below).
+# It must not run before cloud-signed export.
+setup_manual_signing() {
 python3 - <<'PYEOF'
 # --- Manual signing setup via App Store Connect API -------------------------
 # Automatic signing cannot create a tvOS provisioning profile when the team
@@ -96,7 +97,7 @@ def get_all(path):
 try:
     # Preflight (also proves key/issuer/.p8 belong together)
     api('GET', '/apps?limit=1')
-    print("::notice::ASC API preflight HTTP 200 - key ID/issuer/.p8 match.")
+    print("ASC API preflight HTTP 200 - key ID/issuer/.p8 match.")
 
     # --- bundle IDs ---
     def bundle_id(identifier):
@@ -111,7 +112,7 @@ try:
         try:
             caps = get_all(f"/bundleIds/{b['id']}/bundleIdCapabilities?limit=200")
             kinds = sorted(c['attributes'].get('capabilityType','?') for c in caps)
-            print(f"::notice::{identifier} capabilities: {', '.join(kinds) or 'none'}")
+            print(f"{identifier} capabilities: {', '.join(kinds) or 'none'}")
         except ASCError as e:
             print(f"::warning::could not list capabilities for {identifier}: {e}")
         return b['id']
@@ -129,11 +130,14 @@ try:
     for p in existing:
         if p['attributes'].get('name') in our_names:
             api('DELETE', f"/profiles/{p['id']}")
-            print(f"::notice::deleted old profile {p['attributes']['name']}")
+            print(f"deleted old profile {p['attributes']['name']}")
 
     # --- distribution certificate ---
+    # Only ever touch legacy IOS_DISTRIBUTION certs here. DISTRIBUTION certs
+    # are Apple-managed cloud-signing certs; revoking one can make the
+    # TestFlight builds it signed uninstallable.
     certs = [c for c in get_all('/certificates?limit=200')
-             if c['attributes'].get('certificateType') in ('DISTRIBUTION', 'IOS_DISTRIBUTION')]
+             if c['attributes'].get('certificateType') == 'IOS_DISTRIBUTION']
     certs.sort(key=lambda c: c['attributes'].get('expirationDate') or '')
     # Only revoke when at Apple's distribution-certificate limit (3).
     # Revoking a cert invalidates its provisioning profiles and can make
@@ -142,14 +146,14 @@ try:
     while len(certs) >= 3:
         old = certs.pop(0)
         api('DELETE', f"/certificates/{old['id']}")
-        print(f"::notice::revoked oldest distribution certificate "
+        print(f"revoked oldest distribution certificate "
               f"{old['attributes'].get('displayName')} exp {old['attributes'].get('expirationDate')}")
     subprocess.run(['openssl','req','-new','-newkey','rsa:2048','-nodes',
                     '-keyout','/tmp/dist.key','-out','/tmp/dist.csr',
                     '-subj','/CN=Muse One Distribution'], check=True, capture_output=True)
     csr = open('/tmp/dist.csr').read()
     cert = None
-    for ctype in ('DISTRIBUTION', 'IOS_DISTRIBUTION'):
+    for ctype in ('IOS_DISTRIBUTION',):
         try:
             _, data = api('POST', '/certificates', {'data': {
                 'type': 'certificates',
@@ -159,7 +163,7 @@ try:
             print(f"::warning::certificate type {ctype} failed: {e}")
     if cert is None:
         raise ASCError(0, 'could not create distribution certificate (limit reached?)')
-    print(f"::notice::created distribution certificate {cert['attributes'].get('displayName')} "
+    print(f"created distribution certificate {cert['attributes'].get('displayName')} "
           f"({cert['attributes'].get('certificateType')}) exp {cert['attributes'].get('expirationDate')}")
     open('/tmp/dist.cer','wb').write(base64.b64decode(cert['attributes']['certificateContent']))
     subprocess.run(['openssl','x509','-inform','DER','-in','/tmp/dist.cer','-out','/tmp/dist.pem'],
@@ -196,12 +200,14 @@ try:
         blob = base64.b64decode(attrs['profileContent'])
         for d in prof_dirs:
             open(os.path.join(d, attrs['uuid'] + '.mobileprovision'), 'wb').write(blob)
+        print(f"profile {name} beta-reports-active in profile: "
+              f"{b'beta-reports-active' in blob}")
         env[env_var] = name
-        print(f"::notice::created profile {name} ({ptype}) exp {attrs.get('expirationDate')}")
+        print(f"created profile {name} ({ptype}) exp {attrs.get('expirationDate')}")
     with open('/tmp/signing.env', 'w') as f:
         for k, v in env.items():
             f.write(f"{k}='{v}'\n")
-    print("::notice::manual signing setup complete")
+    print("manual signing setup complete")
 except ASCError as e:
     print(f"::error::ASC signing setup failed: {e}")
     sys.exit(1)
@@ -223,9 +229,10 @@ if [ -z "$IDENTITY_HASH" ]; then
   security find-identity -v -p codesigning "$KC" || true
   echo "::error::distribution identity not found in temporary keychain"; exit 1
 fi
-echo "::notice::signing identity $IDENTITY_HASH"
+echo "manual signing identity $IDENTITY_HASH"
 set -a; . /tmp/signing.env; set +a
 export IDENTITY_HASH
+}
 
 python3 -c "import base64;open('/tmp/icon-512.jpg','wb').write(base64.b64decode(open('assets/icon-512.jpg.b64').read()))"
 python3 - <<'PYEOF'
@@ -286,9 +293,21 @@ echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $T
 #     failure) and let Xcode cloud-sign at export time with the Admin ASC
 #     key (Apple-managed distribution certificate + profile, including the
 #     beta entitlement TestFlight requires).
-#   * Manual signing (cert/profile created above) remains only as a
-#     fallback if cloud-signed export fails before upload.
+#   * Manual signing remains only as a fallback if cloud-signed export
+#     fails, and its setup now runs ONLY then. Before this fix it ran
+#     first, installing API-created profiles + a fresh manual cert on the
+#     runner, so 'automatic' export could reuse them (API-created App
+#     Store profiles lack beta-reports-active -> build shows in
+#     TestFlight but install fails), and every run churned/revoked
+#     distribution certs. Export now goes to a local IPA, the signer +
+#     beta-reports-active are verified in one ::notice:: per scheme,
+#     then altool uploads. Routine diagnostics no longer use ::notice::
+#     (annotation cap hid the signing path in run #17).
 xcodegen generate
+# Force Xcode to generate fresh cloud-managed profiles at export: remove any
+# locally installed provisioning profiles so automatic signing cannot reuse
+# API-created manual profiles (which lack beta-reports-active).
+rm -f "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision       "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision 2>/dev/null || true
 AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
 for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=tvOS"; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
@@ -307,20 +326,54 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
   APP_PATH=$(find "/tmp/$scheme.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
   if [ -n "$APP_PATH" ]; then
     PB=/usr/libexec/PlistBuddy
-    echo "::notice::$scheme bundle=$($PB -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist" 2>/dev/null) version=$($PB -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist" 2>/dev/null) build=$($PB -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist" 2>/dev/null) minOS=$($PB -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist" 2>/dev/null) family=$($PB -c 'Print :UIDeviceFamily' "$APP_PATH/Info.plist" 2>/dev/null | tr '\n' ' ')"
+    echo "$scheme bundle=$($PB -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist" 2>/dev/null) version=$($PB -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist" 2>/dev/null) build=$($PB -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist" 2>/dev/null) minOS=$($PB -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist" 2>/dev/null) family=$($PB -c 'Print :UIDeviceFamily' "$APP_PATH/Info.plist" 2>/dev/null | tr '\n' ' ')"
     EXE=$($PB -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist" 2>/dev/null || true)
-    [ -n "$EXE" ] && echo "::notice::$scheme archs=$(lipo -archs "$APP_PATH/$EXE" 2>/dev/null)"
+    [ -n "$EXE" ] && echo "$scheme archs=$(lipo -archs "$APP_PATH/$EXE" 2>/dev/null)"
     for xcent in "$APP_PATH/archived-expanded-entitlements.xcent" "$APP_PATH"/*.xcent; do
-      [ -f "$xcent" ] && echo "::notice::$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
+      [ -f "$xcent" ] && echo "$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
     done
   fi
-  if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE="$PROFILE_TVOS"; else APP_PROFILE="$PROFILE_IOS"; fi
+  if [ "$scheme" = "Muse-tvOS" ]; then APP_PROFILE_NAME="Muse One tvOS App Store"; ALTOOL_TYPE=tvos; else APP_PROFILE_NAME="Muse One iOS App Store"; ALTOOL_TYPE=ios; fi
+  # Export to a local IPA first (not destination=upload) so we can verify
+  # the actual signer + beta-reports-active entitlement before uploading.
+  # A build without beta-reports-active processes VALID and shows in
+  # TestFlight but refuses to install ("app not available").
+  inspect_ipa() { # $1=export dir, $2=label ; prints one ::notice:: with signer+beta
+    IPA=$(find "$1" -maxdepth 1 -name '*.ipa' | head -1)
+    if [ -z "$IPA" ]; then echo "::error::$scheme $2 export produced no IPA"; return 1; fi
+    rm -rf /tmp/inspect-app && mkdir -p /tmp/inspect-app
+    (cd /tmp/inspect-app && unzip -q "$IPA" 2>/dev/null || true)
+    APPDIR=$(find /tmp/inspect-app/Payload -maxdepth 1 -name '*.app' | head -1)
+    BETA="unknown"; PROFILE_NAME="unknown"; SIGNER="unknown"
+    if [ -n "$APPDIR" ] && [ -f "$APPDIR/embedded.mobileprovision" ]; then
+      security cms -D -i "$APPDIR/embedded.mobileprovision" > /tmp/emb.plist 2>/dev/null || true
+      BETA=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:beta-reports-active' /tmp/emb.plist 2>/dev/null || echo MISSING)
+      PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /tmp/emb.plist 2>/dev/null || echo unknown)
+      SIGNER=$(codesign -dvvv "$APPDIR" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
+    fi
+    echo "::notice::$scheme SIGNING $2 signer=[$SIGNER] profile=[$PROFILE_NAME] beta-reports-active=$BETA"
+    echo "- $scheme $2 signer=[$SIGNER] profile=[$PROFILE_NAME] beta-reports-active=$BETA" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    if [ "$BETA" != "true" ]; then
+      echo "::warning::$scheme $2 IPA beta-reports-active=$BETA (expected true); TestFlight install may fail"
+    fi
+    echo "$IPA" > /tmp/current-ipa-path
+  }
+  upload_ipa() { # $1=ipa
+    echo "=== Uploading $1 via altool ($ALTOOL_TYPE) ==="
+    if ! xcrun altool --upload-app -f "$1" -t "$ALTOOL_TYPE" \
+        --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > "/tmp/$scheme-upload.log" 2>&1; then
+      tail -50 "/tmp/$scheme-upload.log"
+      grep -iE "error:|ITMS" "/tmp/$scheme-upload.log" | tail -5 | while IFS= read -r line; do echo "::error::$scheme upload: $line"; done
+      return 1
+    fi
+    tail -5 "/tmp/$scheme-upload.log"
+  }
   cat > /tmp/exportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>method</key><string>app-store-connect</string>
-<key>destination</key><string>upload</string>
+<key>destination</key><string>export</string>
 <key>teamID</key><string>$TEAM_ID</string>
 <key>signingStyle</key><string>automatic</string>
 <key>uploadSymbols</key><false/>
@@ -328,34 +381,41 @@ for scheme_dest in "Muse-iOS|generic/platform=iOS" "Muse-tvOS|generic/platform=t
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
-  echo "=== Uploading $scheme to TestFlight (cloud signing) ==="
+  echo "=== Exporting $scheme (cloud signing) ==="
+  rm -rf "/tmp/$scheme-export"
   if xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
+    -exportPath "/tmp/$scheme-export" \
     -exportOptionsPlist /tmp/exportOptions.plist -allowProvisioningUpdates $AUTH > "/tmp/$scheme-export.log" 2>&1; then
     tail -20 "/tmp/$scheme-export.log"
-    echo "::notice::$scheme uploaded with cloud signing"
+    inspect_ipa "/tmp/$scheme-export" "cloud" || exit 65
+    upload_ipa "$(cat /tmp/current-ipa-path)" || exit 65
+    echo "$scheme uploaded with cloud signing"
     continue
   fi
   echo "::warning::$scheme cloud-signed export failed; falling back to manual signing"
   grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::warning::$scheme cloud export: $line"; done
+  setup_manual_signing
   cat > /tmp/exportOptions-manual.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>method</key><string>app-store-connect</string>
-<key>destination</key><string>upload</string>
+<key>destination</key><string>export</string>
 <key>teamID</key><string>$TEAM_ID</string>
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>$IDENTITY_HASH</string>
 <key>provisioningProfiles</key><dict>
-<key>com.liujie.muse.player</key><string>$APP_PROFILE</string>
-<key>com.liujie.muse.player.widget</key><string>$PROFILE_WIDGET</string>
+<key>com.liujie.muse.player</key><string>$APP_PROFILE_NAME</string>
+<key>com.liujie.muse.player.widget</key><string>Muse One Widget App Store</string>
 </dict>
 <key>uploadSymbols</key><false/>
 <key>stripSwiftSymbols</key><true/>
 <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
+  rm -rf "/tmp/$scheme-export-manual"
   if ! xcodebuild -exportArchive -archivePath "/tmp/$scheme.xcarchive" \
+    -exportPath "/tmp/$scheme-export-manual" \
     -exportOptionsPlist /tmp/exportOptions-manual.plist $AUTH > "/tmp/$scheme-export-manual.log" 2>&1; then
     tail -100 "/tmp/$scheme-export-manual.log"
     grep -iE "error:|ITMS|validation|provisioning|signing|entitlement" "/tmp/$scheme-export-manual.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme manual export: $line"; done
@@ -363,6 +423,8 @@ PLIST
     exit 65
   fi
   tail -20 "/tmp/$scheme-export-manual.log"
+  inspect_ipa "/tmp/$scheme-export-manual" "MANUAL-FALLBACK" || exit 65
+  upload_ipa "$(cat /tmp/current-ipa-path)" || exit 65
   echo "::warning::$scheme uploaded with MANUAL signing fallback (cloud signing failed)"
 done
 echo "ALL UPLOADED - now adding builds to the internal TestFlight group automatically"
@@ -461,7 +523,7 @@ try:
         names = ', '.join(g['attributes'].get('name', '?') for g in groups) or 'none'
         fail(f"internal TestFlight group '{GROUP_NAME}' not found (groups: {names})")
     group_id, group_name = group['id'], group['attributes'].get('name')
-    print(f"::notice::internal TestFlight group: {group_name} ({group_id})")
+    print(f"internal TestFlight group: {group_name} ({group_id})")
     # Diagnostics + robustness: a tester may sit in a different internal
     # group than the named one (build then shows in TestFlight but install
     # fails 'app not available'). Log every group/tester state and add the
@@ -476,7 +538,7 @@ try:
                 for t in testers) or 'no testers'
         except ASCError as e:
             tinfo = f'tester list failed {e.code}'
-        print(f"::notice::group '{ga.get('name')}' internal={ga.get('isInternalGroup')} "
+        print(f"group '{ga.get('name')}' internal={ga.get('isInternalGroup')} "
               f"autoAll={ga.get('hasAccessToAllBuilds')} testers=[{tinfo}]")
 
     # Future builds available to the group automatically (internal groups only).
@@ -492,7 +554,7 @@ try:
                 'type': 'betaGroups', 'id': g['id'],
                 'attributes': {'hasAccessToAllBuilds': True}}})
             auto_access = True
-            print(f"::notice::hasAccessToAllBuilds enabled for '{g['attributes'].get('name')}'")
+            print(f"hasAccessToAllBuilds enabled for '{g['attributes'].get('name')}'")
         except ASCError as e:
             print(f"::warning::could not enable hasAccessToAllBuilds for "
                   f"'{g['attributes'].get('name')}': {e}")
@@ -519,7 +581,7 @@ try:
                                     'beta': beta.get(beta_id) or {}}
         states = {p: builds.get(p, {}).get('state', 'NOT_SEEN_YET') for p in PLATFORMS}
         if states != last_states:
-            print(f"::notice::build {BUILD_NUMBER} processing: " +
+            print(f"build {BUILD_NUMBER} processing: " +
                   ', '.join(f"{p}={states[p]}" for p in PLATFORMS) +
                   f" ({int(time.time()-started)}s elapsed)")
             last_states = states
@@ -539,7 +601,7 @@ try:
 
     for platform in PLATFORMS:
         b = builds[platform]
-        print(f"::notice::{platform} build {BUILD_NUMBER} state={b['state']} "
+        print(f"{platform} build {BUILD_NUMBER} state={b['state']} "
               f"internal={b['beta'].get('internalBuildState')} "
               f"external={b['beta'].get('externalBuildState')} "
               f"nonExemptEncryption={b['beta'].get('usesNonExemptEncryption')}")
@@ -551,7 +613,7 @@ try:
                 api('PATCH', f"/buildBetaDetails/{b['beta_id']}", {'data': {
                     'type': 'buildBetaDetails', 'id': b['beta_id'],
                     'attributes': {'usesNonExemptEncryption': False}}})
-                print(f"::notice::{platform} export compliance answered (no non-exempt encryption)")
+                print(f"{platform} export compliance answered (no non-exempt encryption)")
             except ASCError as e:
                 print(f"::warning::{platform} export compliance update failed: {e}")
 
@@ -563,17 +625,17 @@ try:
         for platform in PLATFORMS:
             bid = builds[platform]['id']
             if bid in existing_ids:
-                print(f"::notice::{platform} build {BUILD_NUMBER} already in group '{gname}'")
+                print(f"{platform} build {BUILD_NUMBER} already in group '{gname}'")
                 continue
             try:
                 api('POST', f'/betaGroups/{gid}/relationships/builds',
                     {'data': [{'type': 'builds', 'id': bid}]})
-                print(f"::notice::{platform} build {BUILD_NUMBER} added to group '{gname}'")
+                print(f"{platform} build {BUILD_NUMBER} added to group '{gname}'")
             except ASCError as e:
                 # 422 often means auto-access already covers it; verify.
                 existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
                 if bid in {x['id'] for x in existing}:
-                    print(f"::notice::{platform} build {BUILD_NUMBER} confirmed in group '{gname}'")
+                    print(f"{platform} build {BUILD_NUMBER} confirmed in group '{gname}'")
                 elif auto_access:
                     print(f"::warning::{platform} explicit add to '{gname}' failed ({e}); "
                           "hasAccessToAllBuilds covers it")
