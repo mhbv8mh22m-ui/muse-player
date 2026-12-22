@@ -425,7 +425,13 @@ enum DiscoverFeed {
     static func doubanHot(pageStart: Int = 0, pageLimit: Int = 30)
         async throws -> [DiscoverItem] {
         let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=\(pageLimit)&page_start=\(pageStart)"
-        let data = try await APIClient.fetchData(url)
+        // 带 Referer 更稳（豆瓣图床无 Referer 直接 418，
+        // 图片侧在 PosterImageLoader 里同样补了）。
+        let text = try await APIClient.fetchText(
+            url, headers: ["Referer": "https://movie.douban.com/"])
+        guard let data = text.data(using: .utf8) else {
+            throw PlayerError.emptyResponse
+        }
         struct Response: Decodable {
             struct Subject: Decodable {
                 var id: String
@@ -436,8 +442,12 @@ enum DiscoverFeed {
             var subjects: [Subject]
         }
         return try JSONDecoder().decode(Response.self, from: data).subjects.map {
-            DiscoverItem(id: $0.id, title: $0.title, poster: $0.cover,
-                         rating: ($0.rate?.isEmpty == false) ? $0.rate : nil)
+            // 接口给的 s_ratio_poster 只有 270px，头图/大海报会糊；
+            // 换 m_ratio_poster（540px）仍轻量且清楚。
+            let cover = $0.cover?.replacingOccurrences(
+                of: "s_ratio_poster", with: "m_ratio_poster")
+            return DiscoverItem(id: $0.id, title: $0.title, poster: cover,
+                                rating: ($0.rate?.isEmpty == false) ? $0.rate : nil)
         }
     }
 }
