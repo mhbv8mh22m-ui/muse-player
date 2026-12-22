@@ -136,8 +136,7 @@ struct DiscoverView: View {
                                                 .font(.subheadline.bold())
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 4)
-                                                .background(.ultraThinMaterial,
-                                                            in: Capsule())
+                                                .liquidGlassCapsule(onDark: true)
                                                 .foregroundStyle(Theme.amber)
                                         }
                                         .padding(.bottom, 20)
@@ -270,7 +269,7 @@ struct DiscoverView: View {
                         .font(.headline)
                         .foregroundStyle(Theme.amber)
                         .padding(10)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .liquidGlassCircle(onDark: true)
                 }
                 .padding(.top, 10)
             }
@@ -280,8 +279,7 @@ struct DiscoverView: View {
             }
             .pickerStyle(.segmented)
             .padding(4)
-            .background(.ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 12))
+            .liquidGlass(cornerRadius: 14, onDark: true)
             HStack(spacing: 8) {
                 ForEach([("grid2", "大海报"), ("grid3", "三列"),
                          ("grid4", "四列"), ("list", "列表")],
@@ -291,9 +289,12 @@ struct DiscoverView: View {
                         .lineLimit(1)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(layout == value
-                                    ? Theme.amber
-                                    : Color.white.opacity(0.22),
+                                    ? AnyShapeStyle(Theme.amber)
+                                    : AnyShapeStyle(Color.clear),
                                     in: Capsule())
+                        .liquidGlassCapsule(tint: layout == value
+                                            ? Theme.amber : nil,
+                                            onDark: true)
                         .foregroundStyle(layout == value
                                          ? .black : .white)
                         .buttonStyle(.droplet)

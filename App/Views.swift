@@ -63,26 +63,12 @@ enum Theme {
 }
 
 extension View {
-    /// Frosted-glass (毛玻璃) card: blur material + light edge + soft shadow.
+    /// 液态玻璃卡片：统一走 LiquidGlass 材质（iOS 26+ 系统
+    /// glassEffect，旧系统高仿回退）。此前浅色模式是纯白实底，
+    /// 没有玻璃感；现在半透明通透、边缘聚光，背景氛围色能
+    /// 透进来，文字靠底色浓度保可读。
     func glassCard(cornerRadius: CGFloat = 22) -> some View {
-        let intensity = UserDefaults.standard.double(forKey: "glassIntensity")
-        let material: Material = intensity < 0.33 ? .ultraThinMaterial
-            : intensity < 0.66 ? .thinMaterial : .regularMaterial
-        return background(
-            Theme.isLight ? AnyShapeStyle(Color.white)
-                          : AnyShapeStyle(material),
-            in: RoundedRectangle(cornerRadius: cornerRadius))
-        .opacity(Theme.isLight ? 1 : 0.75 + intensity * 0.25)
-        .overlay(RoundedRectangle(cornerRadius: cornerRadius)
-            .strokeBorder(
-                LinearGradient(colors: [Theme.amber.opacity(0.55),
-                                        Color.black.opacity(0.05),
-                                        Theme.amber.opacity(0.25)],
-                               startPoint: .topLeading,
-                               endPoint: .bottomTrailing),
-                lineWidth: 1))
-        .shadow(color: .black.opacity(Theme.isLight ? 0.07 : 0.35),
-                radius: Theme.isLight ? 16 : 14, y: 6)
+        liquidGlass(cornerRadius: cornerRadius)
     }
 
     /// 真机反馈整体字体过大（2026-12-22）：不再抬高 Dynamic
@@ -113,6 +99,21 @@ extension View {
                     .frame(width: 300, height: 300)
                     .blur(radius: 90)
                     .offset(x: 160, y: 300)
+                // 液态玻璃需要有颜色可折射：再铺两团柔和的
+                // 冷/暖氛围色，玻璃卡片压上去才有通透层次，
+                // 浓度压得很低，不抢海报、不伤可读。
+                Circle()
+                    .fill(Color(red: 0.45, green: 0.65, blue: 1.0)
+                        .opacity(Theme.isLight ? 0.10 : 0.14))
+                    .frame(width: 320, height: 320)
+                    .blur(radius: 100)
+                    .offset(x: 150, y: -180)
+                Circle()
+                    .fill(Color(red: 1.0, green: 0.55, blue: 0.65)
+                        .opacity(Theme.isLight ? 0.08 : 0.12))
+                    .frame(width: 280, height: 280)
+                    .blur(radius: 100)
+                    .offset(x: -160, y: 180)
                 // Tech grid overlay (tech style)
                 if UserDefaults.standard.string(forKey: "uiStyle") == "tech" {
                 Canvas { context, size in
@@ -402,8 +403,7 @@ struct PosterCard: View {
                 Text(score)
                     .font(.caption.bold())
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.6)))
+                    .liquidGlassCapsule(tint: Theme.amber, onDark: true)
                     .foregroundStyle(Theme.amber)
                     .padding(6)
             }
@@ -861,11 +861,7 @@ struct NowView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white,
-                            in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(Color.black.opacity(0.06)))
-                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+                .liquidGlass(cornerRadius: 18, interactive: true)
             }
             .buttonStyle(.droplet)
 
@@ -912,11 +908,8 @@ struct NowView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white,
-                            in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(Theme.amber.opacity(0.45)))
-                .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+                .liquidGlass(cornerRadius: 18, tint: Theme.amber,
+                             interactive: true)
             }
         }
     }
@@ -1205,7 +1198,11 @@ struct EpisodeChip: View {
                         .fill(Theme.amberGradient)
                 } else {
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(.ultraThinMaterial)
+                        .fill(.thinMaterial)
+                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            .fill(Theme.isLight
+                                  ? Color.white.opacity(0.45)
+                                  : Color.white.opacity(0.06)))
                 }
             }
             .overlay(RoundedRectangle(cornerRadius: 10)
@@ -1459,8 +1456,7 @@ struct SearchView: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.85)
                                     .padding(.horizontal, 15).padding(.vertical, 9)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
+                                    .liquidGlassCapsule()
                                     .buttonStyle(.droplet)
                                 }
                             }

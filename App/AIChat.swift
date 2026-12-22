@@ -317,11 +317,7 @@ struct AIChatView: View {
                         .font(.body.weight(.bold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 16).padding(.vertical, 11)
-                        .background(Color.white, in: Capsule())
-                        .shadow(color: .black.opacity(0.06),
-                                radius: 6, y: 2)
-                        .overlay(Capsule().strokeBorder(
-                            Theme.amber.opacity(0.4)))
+                        .liquidGlassCapsule(tint: Theme.amber)
                         .buttonStyle(.droplet)
                         .disabled(busyLabel != nil)
                 }
@@ -338,12 +334,8 @@ struct AIChatView: View {
                 .font(.body)
                 .padding(.horizontal, 17)
                 .padding(.vertical, 14)
-                .background(Color.white,
-                            in: RoundedRectangle(cornerRadius: 24))
-                .overlay(RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(Theme.amber.opacity(0.45),
-                                  lineWidth: 1.2))
-                .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
+                .liquidGlass(cornerRadius: 24, tint: Theme.amber,
+                             interactive: true, strong: true)
                 .onSubmit { send(input) }
             #if !os(tvOS)
             Button {

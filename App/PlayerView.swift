@@ -401,8 +401,7 @@ struct PlayerView: View {
             .font(.subheadline.weight(.bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(.ultraThinMaterial, in: Capsule())
-            .background(Color.black.opacity(0.45), in: Capsule())
+            .liquidGlassCapsule(strong: true, onDark: true)
             .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.7),
                                             lineWidth: 1.2))
         }
@@ -969,8 +968,7 @@ struct PlayerView: View {
                       ? "goforward.10" : "gobackward.10")
                 .font(.title2.weight(.black))
                 .padding(.horizontal, 24).padding(.vertical, 14)
-                .background(.ultraThinMaterial, in: Capsule())
-                .background(Color.black.opacity(0.45), in: Capsule())
+                .liquidGlassCapsule(strong: true, onDark: true)
                 .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.8),
                                                 lineWidth: 1.5))
                 .shadow(color: Theme.amber.opacity(0.4), radius: 16)

@@ -218,26 +218,9 @@ struct GlassTabBar: View {
         .padding(.horizontal, 8)
         .padding(.top, 5)
         .padding(.bottom, 5)
-        .background {
-            // 底栏不能太透、标签必须清楚可读：用更实的 regular
-            // 毛玻璃再压一层底色，玻璃感保留但文字不被背景吃掉。
-            RoundedRectangle(cornerRadius: 26)
-                .fill(.regularMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 26)
-                    .fill(Theme.isLight
-                          ? Color.white.opacity(0.72)
-                          : Color.black.opacity(0.38)))
-                .overlay(RoundedRectangle(cornerRadius: 26)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Theme.amber.opacity(0.6),
-                                     .white.opacity(0.12),
-                                     Theme.amberDeep.opacity(0.4)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: 1))
-                .shadow(color: Theme.amber.opacity(0.25), radius: 18, y: 6)
-                .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
-        }
+        // 液态玻璃底栏：strong 档底色更实，标签清楚可读，
+        // 边缘聚光+通透层次跟 iOS 26/27 系统底栏一致。
+        .liquidGlass(cornerRadius: 30, interactive: true, strong: true)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
