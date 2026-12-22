@@ -337,8 +337,9 @@ echo "Version: $(grep MARKETING_VERSION project.yml) build $BUILD_NUMBER team $T
 #     automatic/cloud signing. Every uninstallable build was signed with a
 #     fresh manually-created distribution certificate + API-created App
 #     Store profile, and each run also revoked an older distribution cert.
-#   * So: archive unsigned (avoids the tvOS "team has no devices" archive
-#     failure) and let Xcode cloud-sign at export time with the Admin ASC
+#   * So: archive WITH automatic signing exactly like 1.0 build 1
+#     (-allowProvisioningUpdates -allowProvisioningDeviceRegistration,
+#     Admin ASC key) and cloud-sign at export time with the Admin ASC
 #     key (Apple-managed distribution certificate + profile, including the
 #     beta entitlement TestFlight requires).
 #   * Manual signing remains only as a fallback if cloud-signed export
@@ -397,10 +398,18 @@ AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_K
 # at the top); word splitting here is intentional.
 for scheme_dest in $SCHEME_LIST; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
-  echo "=== Archiving $scheme (unsigned; signed at export) ==="
+  echo "=== Archiving $scheme (automatic signing, 1.0 style) ==="
+  # 1.0 build 1 (the only build that ever installed) archived WITH
+  # automatic signing: -allowProvisioningUpdates lets Xcode create the
+  # cloud-managed profile + sign app/appex AND nested frameworks at
+  # archive time. Unsigned archive (CODE_SIGNING_ALLOWED=NO) left
+  # nested frameworks unsigned/ad-hoc; export did not reliably
+  # re-sign them and builds 351 etc. stayed uninstallable.
+  # -allowProvisioningDeviceRegistration covers tvOS "team has no
+  # devices" profile generation.
   if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
     -archivePath "/tmp/$scheme.xcarchive" archive \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "/tmp/$scheme-archive.log" 2>&1; then
+    -allowProvisioningUpdates -allowProvisioningDeviceRegistration $AUTH > "/tmp/$scheme-archive.log" 2>&1; then
     tail -100 "/tmp/$scheme-archive.log"
     grep -iE "error:|ITMS" "/tmp/$scheme-archive.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme archive: $line"; done
     exit 65
@@ -419,33 +428,13 @@ for scheme_dest in $SCHEME_LIST; do
       [ -f "$xcent" ] && echo "$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
     done
   fi
-  # Nested-code signing (run #22: altool validate rejected the tvOS IPA,
-  # "Frameworks/nettle.framework/nettle is not properly signed").
-  # The archive above is unsigned (CODE_SIGNING_ALLOWED=NO, avoids the
-  # tvOS no-devices provisioning failure), and exportArchive cloud-signs
-  # the app/appex but does NOT sign embedded frameworks that were
-  # unsigned in the archive (MPVKit's nettle/hogweed/... ship unsigned),
-  # so they reached the IPA unsigned. Ad-hoc re-sign every nested
-  # framework/dylib in the archived app (deepest first, no entitlements
-  # for frameworks) so export re-signs them with the distribution
-  # identity like it does for a normally signed archive. inspect_ipa
-  # below hard-fails if any nested code is still ad-hoc/unsigned in
-  # the exported IPA, so this can never silently regress to #22.
+  # Nested-code signing: archive is now automatic-signed (1.0 style),
+  # so Xcode signs embedded frameworks/dylibs at archive time. Do NOT
+  # ad-hoc re-sign them here (that broke the distribution signature
+  # chain). inspect_ipa below still hard-fails if any nested code in
+  # the exported IPA is not Apple Distribution signed.
   if [ -n "$APP_PATH" ] && [ -d "$APP_PATH/Frameworks" ]; then
-    NESTED_COUNT=0
-    while IFS= read -r -d '' nested; do
-      codesign --force --sign - --timestamp=none \
-        --preserve-metadata=identifier,flags "$nested" 2>/dev/null \
-        || codesign --force --sign - --timestamp=none "$nested" \
-        || { echo "::error::$scheme ad-hoc re-sign failed: $nested"; exit 65; }
-      codesign --verify --strict "$nested" 2>/dev/null \
-        || { echo "::error::$scheme ad-hoc re-sign verify failed: $nested"; exit 65; }
-      NESTED_COUNT=$((NESTED_COUNT+1))
-    done < <(find "$APP_PATH/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0)
-    echo "::notice::$scheme ad-hoc re-signed $NESTED_COUNT nested framework(s)/dylib(s) in archive (export must re-sign distribution)"
-    if [ -d "$APP_PATH/Frameworks/nettle.framework" ]; then
-      echo "$scheme nettle archive signature: $(codesign -dvvv "$APP_PATH/Frameworks/nettle.framework" 2>&1 | grep -E '^(Signature|Authority)=' | tr '\n' ' ')"
-    fi
+    echo "::notice::$scheme archive nested frameworks: $(find "$APP_PATH/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) | wc -l | tr -d ' ') (automatic-signed at archive)"
   fi
   # altool platform enum is appletvos, NOT tvos (invalid -t value made
   # tvOS uploads fail to land while the run still went green pre-guard).
