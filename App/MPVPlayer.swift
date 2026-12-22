@@ -188,8 +188,8 @@ struct MPVPlayerView: UIViewRepresentable {
                 setOption("http-header-fields",
                           extraHeaders.joined(separator: ","))
             }
-            var layer: AnyObject = metalLayer
-            _ = mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layer)
+            _ = mpv_set_option(handle, "wid", MPV_FORMAT_INT64,
+                               &metalLayer)
             guard mpv_initialize(handle) >= 0 else {
                 reportError()
                 return
