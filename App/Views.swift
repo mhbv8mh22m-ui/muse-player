@@ -85,16 +85,15 @@ extension View {
                 radius: Theme.isLight ? 16 : 14, y: 6)
     }
 
-    /// 刘杰要求「字体大点」：把 Dynamic Type 抬高一档作为下限
-    /// （默认 large → xLarge，正文约 17→19pt、说明 13→15pt、
-    /// 标题同步 +2pt）。只设下限不封顶，用户系统里调得更大
-    /// 仍按用户的来。tvOS 本来字就大，不抬，避免海报墙/底栏溢出。
+    /// 真机反馈整体字体过大（2026-12-22）：不再抬高 Dynamic
+    /// Type 下限，回到系统默认 large 起；用户在系统里调大仍
+    /// 按用户的来。tvOS 本来字就大，同样不抬。
     func museReadableTextSize() -> some View {
         #if os(tvOS)
         return AnyView(self)
         #else
         return AnyView(dynamicTypeSize(
-            DynamicTypeSize.xLarge...DynamicTypeSize.accessibility5))
+            DynamicTypeSize.large...DynamicTypeSize.accessibility5))
         #endif
     }
 
@@ -712,17 +711,19 @@ struct NowView: View {
         HStack(alignment: .center, spacing: 14) {
             ZStack(alignment: .topTrailing) {
                 Text("ONE")
-                    .font(.system(size: 78, weight: .black,
+                    .font(.system(size: 44, weight: .black,
                                   design: .rounded))
                     .foregroundStyle(.black)
-                    .kerning(2)
+                    .kerning(1)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 AvatarVideoView(fixedMood: MuseMood.playing.rawValue)
-                    .frame(width: 46, height: 46)
+                    .frame(width: 32, height: 32)
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(
                         Theme.amber, lineWidth: 2.5))
                     .shadow(color: Theme.amber.opacity(0.45), radius: 8)
-                    .offset(x: 16, y: -14)
+                    .offset(x: 12, y: -10)
                     .rotationEffect(.degrees(8))
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -1790,12 +1791,14 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
             ZStack(alignment: .topTrailing) {
                 Text("ONE")
-                    .font(.system(size: 56, weight: .black,
+                    .font(.system(size: 40, weight: .black,
                                   design: .rounded))
                     .foregroundStyle(.primary)
                     .kerning(1)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 30, height: 30)
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(
                         Theme.amber, lineWidth: 2.5))
@@ -3251,11 +3254,12 @@ struct TabBarItem: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             Image(systemName: tab.icon)
-                .font(.system(size: 27, weight: .bold))
+                .font(.system(size: 20, weight: .semibold))
+                .frame(height: 24)
             Text(tab.title)
-                .font(.headline.weight(.bold))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
@@ -3263,7 +3267,7 @@ struct TabBarItem: View {
                          : focused ? Theme.amber
                          : Color.primary.opacity(0.92))
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, 5)
         .background {
             if focused {
                 Capsule()
@@ -3297,7 +3301,9 @@ struct AssistantTabLabel: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        VStack(spacing: 3) {
+        // 与其他图标单层对齐（真机反馈上下两层错位）：头像
+        // 缩到与图标同高一排，不再向上突出。
+        VStack(spacing: 2) {
             ZStack {
                 Circle()
                     .strokeBorder(
@@ -3305,23 +3311,23 @@ struct AssistantTabLabel: View {
                             colors: [Theme.amber, .clear, Theme.amberDeep,
                                      .clear, Theme.amber],
                             center: .center),
-                        lineWidth: focused ? 4 : 2.5)
-                    .frame(width: 58, height: 58)
+                        lineWidth: focused ? 3 : 2)
+                    .frame(width: 28, height: 28)
                     .rotationEffect(.degrees(spin ? 360 : 0))
                 AvatarVideoView()
-                    .frame(width: 50, height: 50)
+                    .frame(width: 24, height: 24)
                     .clipShape(Circle())
                     .shadow(color: Theme.amber.opacity(0.65),
-                            radius: breathe ? 14 : 7)
+                            radius: breathe ? 8 : 4)
             }
-            .offset(y: -14)
+            .frame(height: 24)
             Text("助手")
-                .font(.headline.weight(.bold))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(focused || selected
                                  ? Theme.amber : Color.primary.opacity(0.92))
-                .offset(y: -12)
         }
+        .padding(.vertical, 5)
         #if os(tvOS)
         .scaleEffect(focused ? 1.16 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8),

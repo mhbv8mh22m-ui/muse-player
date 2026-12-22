@@ -13,6 +13,9 @@ struct MuseApp: App {
     /// 助手等全部页面（及其网络任务）一口气建出来。
     @State private var visitedTabs: Set<AppTab> = [.now]
     @State private var showSplash = true
+    /// 底栏滚动隐藏（真机反馈底栏太大）：下滑浏览时收起，
+    /// 上滑或点底部小把手唤回。
+    @State private var tabBarHidden = false
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var wake = WakeWordListener.shared
@@ -26,13 +29,12 @@ struct MuseApp: App {
     /// input can clear the floating glass bar (taller now that
     /// tab labels are a size larger) instead of hiding under it.
     private var bottomBarClearance: CGFloat {
-        // 底栏实际高约 91（图标+大标签+内边距+外边距），
-        // 之前 56 会让最后一行内容藏到栏下；104 留足。
-        // tvOS 焦点放大后更高，多留一点。
+        // 底栏已缩小（图标 20 + 11pt 标签），实际高约 58；
+        // 76 留足不藏最后一行。tvOS 焦点放大后更高，多留一点。
         #if os(tvOS)
-        return 132
+        return 110
         #else
-        return 104
+        return tabBarHidden ? 24 : 76
         #endif
     }
 
@@ -97,8 +99,47 @@ struct MuseApp: App {
                 }
             }
             .overlay(alignment: .bottom) {
-                GlassTabBar(tabs: tabs, selection: $selection)
+                if tabBarHidden {
+                    // 收起后留一个小把手，点它唤回底栏。
+                    Capsule()
+                        .fill(Theme.amber.opacity(0.85))
+                        .frame(width: 56, height: 5)
+                        .padding(.bottom, 10)
+                        .contentShape(Rectangle().inset(by: -14))
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.35,
+                                                  dampingFraction: 0.85)) {
+                                tabBarHidden = false
+                            }
+                        }
+                        .transition(.opacity)
+                } else {
+                    GlassTabBar(tabs: tabs, selection: $selection)
+                        .transition(.move(edge: .bottom)
+                            .combined(with: .opacity))
+                }
             }
+            // 滚动隐藏底栏：手指上滑（往下浏览）收起，下滑
+            // （回看上方）唤回。simultaneous 不抢滚动/点按；
+            // 只认纵向为主的手势，横滑海报行不受影响。
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 28)
+                    .onChanged { value in
+                        let dy = value.translation.height
+                        guard abs(dy) > abs(value.translation.width)
+                        else { return }
+                        if dy < -28, !tabBarHidden {
+                            withAnimation(.spring(response: 0.35,
+                                                  dampingFraction: 0.85)) {
+                                tabBarHidden = true
+                            }
+                        } else if dy > 28, tabBarHidden {
+                            withAnimation(.spring(response: 0.35,
+                                                  dampingFraction: 0.85)) {
+                                tabBarHidden = false
+                            }
+                        }
+                    })
             // 边缘滑动返回：不用返回键，左边缘右滑回上一页（见 SwipeBack.swift）。
             .background(SwipeBackEnabler())
             .environmentObject(store)
@@ -125,6 +166,7 @@ struct MuseApp: App {
           .museReadableTextSize()
           .onChange(of: selection) { _, tab in
               visitedTabs.insert(tab)
+              tabBarHidden = false
           }
           .onChange(of: scenePhase) { _, phase in
               // 喊名字唤醒仅前台监听，后台自动停（省电/隐私）。
@@ -158,7 +200,7 @@ struct GlassTabBar: View {
     @State private var spin = false
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 0) {
+        HStack(alignment: .center, spacing: 0) {
             ForEach(tabs) { tab in
                 if tab == .assistant {
                     assistantButton
@@ -173,19 +215,19 @@ struct GlassTabBar: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 8)
+        .padding(.top, 5)
+        .padding(.bottom, 5)
         .background {
             // 底栏不能太透、标签必须清楚可读：用更实的 regular
             // 毛玻璃再压一层底色，玻璃感保留但文字不被背景吃掉。
-            RoundedRectangle(cornerRadius: 32)
+            RoundedRectangle(cornerRadius: 26)
                 .fill(.regularMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 32)
+                .overlay(RoundedRectangle(cornerRadius: 26)
                     .fill(Theme.isLight
                           ? Color.white.opacity(0.72)
                           : Color.black.opacity(0.38)))
-                .overlay(RoundedRectangle(cornerRadius: 32)
+                .overlay(RoundedRectangle(cornerRadius: 26)
                     .strokeBorder(
                         LinearGradient(
                             colors: [Theme.amber.opacity(0.6),
@@ -196,8 +238,8 @@ struct GlassTabBar: View {
                 .shadow(color: Theme.amber.opacity(0.25), radius: 18, y: 6)
                 .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
         #if os(tvOS)
         .focusSection()
