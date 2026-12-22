@@ -12,6 +12,18 @@ ASC_ISSUER_ID=$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')
 TEAM_ID=$(printf %s "$TEAM_ID" | tr -d '[:space:]')
 export ASC_KEY_ID ASC_ISSUER_ID TEAM_ID
 echo "::notice::Key ID length: ${#ASC_KEY_ID} (expect 10), Issuer length: ${#ASC_ISSUER_ID} (expect 36), Team length: ${#TEAM_ID} (expect 10)"
+# App Store Connect requires apps built with the iOS 26 SDK (Xcode 26+).
+# The macos-15 runner defaults to Xcode 16.4 but also has Xcode 26.x
+# installed; select the newest 26.x explicitly.
+XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+if [ -n "$XCODE26" ]; then
+  export DEVELOPER_DIR="$XCODE26/Contents/Developer"
+  echo "::notice::Selected $XCODE26"
+else
+  echo "::error::No Xcode 26 found on this runner (App Store Connect rejects iOS 18.5 SDK builds); switch release workflow runs-on to macos-26"
+  ls /Applications | grep -i xcode || true
+  exit 1
+fi
 xcodebuild -version
 mkdir -p ~/.appstoreconnect/private_keys
 # Accept the .p8 pasted either as real multiline text or with literal \n escapes
