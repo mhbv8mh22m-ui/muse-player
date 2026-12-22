@@ -436,20 +436,40 @@ try:
         fail(f"internal TestFlight group '{GROUP_NAME}' not found (groups: {names})")
     group_id, group_name = group['id'], group['attributes'].get('name')
     print(f"::notice::internal TestFlight group: {group_name} ({group_id})")
+    # Diagnostics + robustness: a tester may sit in a different internal
+    # group than the named one (build then shows in TestFlight but install
+    # fails 'app not available'). Log every group/tester state and add the
+    # builds to ALL internal groups below.
+    target_groups = internal if internal else [group]
+    for g in groups:
+        ga = g['attributes']
+        try:
+            testers, _ = get_all(f"/betaGroups/{g['id']}/betaTesters?limit=200")
+            tinfo = ', '.join(
+                f"{t['attributes'].get('email','?')}:{t['attributes'].get('state','?')}"
+                for t in testers) or 'no testers'
+        except ASCError as e:
+            tinfo = f'tester list failed {e.code}'
+        print(f"::notice::group '{ga.get('name')}' internal={ga.get('isInternalGroup')} "
+              f"autoAll={ga.get('hasAccessToAllBuilds')} testers=[{tinfo}]")
 
     # Future builds available to the group automatically (internal groups only).
-    auto_access = bool(group['attributes'].get('hasAccessToAllBuilds'))
-    if not auto_access and group['attributes'].get('isInternalGroup'):
+    auto_access = False
+    for g in target_groups:
+        if g['attributes'].get('hasAccessToAllBuilds'):
+            auto_access = True
+            continue
+        if not g['attributes'].get('isInternalGroup'):
+            continue
         try:
-            api('PATCH', f'/betaGroups/{group_id}', {'data': {
-                'type': 'betaGroups', 'id': group_id,
+            api('PATCH', f"/betaGroups/{g['id']}", {'data': {
+                'type': 'betaGroups', 'id': g['id'],
                 'attributes': {'hasAccessToAllBuilds': True}}})
             auto_access = True
-            print("::notice::hasAccessToAllBuilds enabled - future builds join the group automatically")
+            print(f"::notice::hasAccessToAllBuilds enabled for '{g['attributes'].get('name')}'")
         except ASCError as e:
-            print(f"::warning::could not enable hasAccessToAllBuilds: {e}")
-    elif auto_access:
-        print("::notice::hasAccessToAllBuilds already enabled")
+            print(f"::warning::could not enable hasAccessToAllBuilds for "
+                  f"'{g['attributes'].get('name')}': {e}")
 
     # Wait for this run's builds (same build number, iOS + tvOS) to process.
     deadline = time.time() + WAIT_MINUTES * 60
@@ -491,6 +511,12 @@ try:
             fail(f"build {BUILD_NUMBER} still processing after {WAIT_MINUTES} min ({states})")
         time.sleep(60)
 
+    for platform in PLATFORMS:
+        b = builds[platform]
+        print(f"::notice::{platform} build {BUILD_NUMBER} state={b['state']} "
+              f"internal={b['beta'].get('internalBuildState')} "
+              f"external={b['beta'].get('externalBuildState')} "
+              f"nonExemptEncryption={b['beta'].get('usesNonExemptEncryption')}")
     # Export compliance, if Apple still asks despite the Info.plist key.
     for platform in PLATFORMS:
         b = builds[platform]
@@ -503,26 +529,30 @@ try:
             except ASCError as e:
                 print(f"::warning::{platform} export compliance update failed: {e}")
 
-    # Explicitly add both builds (idempotent: skip ones already in the group).
-    existing, _ = get_all(f'/betaGroups/{group_id}/relationships/builds?limit=200')
-    existing_ids = {x['id'] for x in existing}
-    for platform in PLATFORMS:
-        bid = builds[platform]['id']
-        if bid in existing_ids:
-            print(f"::notice::{platform} build {BUILD_NUMBER} already in group '{group_name}'")
-            continue
-        try:
-            api('POST', f'/betaGroups/{group_id}/relationships/builds',
-                {'data': [{'type': 'builds', 'id': bid}]})
-            print(f"::notice::{platform} build {BUILD_NUMBER} added to group '{group_name}'")
-        except ASCError as e:
-            if e.code in (409, 422) and 'already' in str(e).lower():
-                print(f"::notice::{platform} build {BUILD_NUMBER} already in group '{group_name}'")
-            elif auto_access:
-                print(f"::warning::{platform} explicit group add failed ({e}); "
-                      "hasAccessToAllBuilds still covers it")
-            else:
-                fail(f"{platform} build {BUILD_NUMBER} could not be added to group '{group_name}': {e}")
+    # Explicitly add both builds to every internal group (idempotent).
+    for g in target_groups:
+        gid, gname = g['id'], g['attributes'].get('name')
+        existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
+        existing_ids = {x['id'] for x in existing}
+        for platform in PLATFORMS:
+            bid = builds[platform]['id']
+            if bid in existing_ids:
+                print(f"::notice::{platform} build {BUILD_NUMBER} already in group '{gname}'")
+                continue
+            try:
+                api('POST', f'/betaGroups/{gid}/relationships/builds',
+                    {'data': [{'type': 'builds', 'id': bid}]})
+                print(f"::notice::{platform} build {BUILD_NUMBER} added to group '{gname}'")
+            except ASCError as e:
+                # 422 often means auto-access already covers it; verify.
+                existing, _ = get_all(f'/betaGroups/{gid}/relationships/builds?limit=200')
+                if bid in {x['id'] for x in existing}:
+                    print(f"::notice::{platform} build {BUILD_NUMBER} confirmed in group '{gname}'")
+                elif auto_access:
+                    print(f"::warning::{platform} explicit add to '{gname}' failed ({e}); "
+                          "hasAccessToAllBuilds covers it")
+                else:
+                    fail(f"{platform} build {BUILD_NUMBER} could not be added to '{gname}': {e}")
     print(f"::notice::build {BUILD_NUMBER} (iOS + tvOS) is in internal group '{group_name}' - "
           "install/update from TestFlight, no manual step needed")
 except ASCError as e:
