@@ -1035,3 +1035,19 @@ extension MuseTests {
         XCTAssertEqual(controller.lineIndex, 0)
     }
 }
+
+extension MuseTests {
+    func testHistoryProgressPercentUsesRealDuration() {
+        let item = VodItem(siteKey: "a", siteName: "源", vodId: "1",
+                           title: "测试片")
+        var entry = HistoryEntry(item: item, episodeTitle: "第1集",
+                                 episodeURL: "https://example.com/1.m3u8",
+                                 positionSeconds: 1586, updatedAt: Date(),
+                                 durationSeconds: 2478)
+        XCTAssertEqual(entry.progressPercentText, "64%")
+        // 旧记录没有总时长：不显示百分比，不编造。
+        entry.durationSeconds = nil
+        XCTAssertNil(entry.progressFraction)
+        XCTAssertNil(entry.progressPercentText)
+    }
+}

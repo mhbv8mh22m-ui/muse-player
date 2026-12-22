@@ -444,6 +444,176 @@ struct PosterCard: View {
     }
 }
 
+
+// MARK: - 氛围随海报 + 进度组件（首页/发现/历史共用）
+//
+// 学成熟播放器的结构感觉、原创实现：整屏氛围色跟着当前
+// 海报走，海报色像光一样漫到整页；Muse 的不同在于氛围
+// 里始终有他本人——耳语卡、问 Muse 胶囊、防剧透陪聊。
+
+enum WatchTime {
+    static func text(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds))
+        if total >= 3600 {
+            return "\(total / 3600):\(String(format: "%02d", (total % 3600) / 60)):\(String(format: "%02d", total % 60))"
+        }
+        return "\(String(format: "%02d", total / 60)):\(String(format: "%02d", total % 60))"
+    }
+}
+
+/// 全屏氛围背景：顶部是海报主色，向下漫开渐淡，
+/// 浅色模式落回近白保可读，深色模式落回影院黑。
+struct AmbienceSpillBackground: View {
+    let ambience: PosterRGB
+
+    var body: some View {
+        ZStack {
+            if Theme.isLight {
+                LinearGradient(
+                    colors: [ambience.scaled(1.55).color.opacity(0.55),
+                             ambience.scaled(1.8).color.opacity(0.28),
+                             ambience.scaled(2.1).color.opacity(0.10),
+                             Color.white],
+                    startPoint: .top, endPoint: .bottom)
+            } else {
+                LinearGradient(
+                    colors: [ambience.color.opacity(0.85),
+                             ambience.scaled(0.55).color.opacity(0.75),
+                             Color.black],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            Circle()
+                .fill(ambience.scaled(1.7).color.opacity(0.35))
+                .frame(width: 380, height: 380)
+                .blur(radius: 100)
+                .offset(x: 150, y: -320)
+            Circle()
+                .fill(Theme.amber.opacity(0.16))
+                .frame(width: 300, height: 300)
+                .blur(radius: 100)
+                .offset(x: -170, y: 260)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.7), value: ambience)
+    }
+}
+
+/// 进度环 + 百分比玻璃小胶囊（压在海报右下）。
+struct ProgressRingPill: View {
+    let fraction: Double
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.35), lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: max(0.02, fraction))
+                    .stroke(Theme.amber,
+                            style: StrokeStyle(lineWidth: 3,
+                                               lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 15, height: 15)
+            Text("\(Int((fraction * 100).rounded()))%")
+                .font(.caption.bold())
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .liquidGlassCapsule(onDark: true)
+        .accessibilityLabel("已看 \(Int((fraction * 100).rounded()))%")
+    }
+}
+
+/// 历史海报卡（三列墙）：海报 + 收藏心 + 进度% +
+/// 片名/集名/从几点继续。点按续播，长按删除。
+struct HistoryGridCard: View {
+    @EnvironmentObject private var store: Store
+    let entry: HistoryEntry
+    var onResume: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ZStack(alignment: .bottomTrailing) {
+                CachedPosterImage(
+                    url: entry.item.pic.flatMap(URL.init(string:))) { image in
+                    image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                } placeholder: {
+                    ZStack {
+                        LinearGradient(
+                            colors: [Theme.amber.opacity(0.45),
+                                     Theme.amberDeep.opacity(0.30)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                        Image(systemName: "film")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .aspectRatio(2 / 3, contentMode: .fill)
+                }
+                if let fraction = entry.progressFraction {
+                    ProgressRingPill(fraction: fraction)
+                        .padding(6)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .topLeading) {
+                Button {
+                    store.toggleFavorite(entry.item)
+                } label: {
+                    Image(systemName: store.isFavorite(entry.item)
+                          ? "heart.fill" : "heart")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(store.isFavorite(entry.item)
+                                         ? Theme.amber : .white)
+                        .padding(7)
+                        .liquidGlassCircle(onDark: true)
+                }
+                .buttonStyle(.droplet)
+                .padding(6)
+                .accessibilityLabel(store.isFavorite(entry.item)
+                                    ? "取消收藏" : "收藏")
+            }
+            Text(entry.item.title)
+                .font(.subheadline.bold())
+                .lineLimit(1)
+            Text(entry.episodeTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            if entry.positionSeconds > 5 {
+                Text("从 \(WatchTime.text(entry.positionSeconds)) 继续")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onResume() }
+        .contextMenu {
+            Button(role: .destructive) {
+                store.removeHistory(entry)
+            } label: {
+                Label("删除这条历史", systemImage: "trash")
+            }
+        }
+        .posterReveal(seed: entry.item.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var accessibilityText: String {
+        var parts = [entry.item.title, entry.episodeTitle]
+        if let percent = entry.progressPercentText {
+            parts.append("已看 \(percent)")
+        }
+        if entry.positionSeconds > 5 {
+            parts.append("从 \(WatchTime.text(entry.positionSeconds)) 继续")
+        }
+        return parts.joined(separator: "，")
+    }
+}
+
 struct EmptyHint: View {
     let title: String
     let message: String
@@ -488,6 +658,7 @@ struct NowView: View {
     @State private var catalogPage = 0
     @State private var loadingMoreCatalog = false
     @State private var catalogExhausted = false
+    @State private var resumeEntry: HistoryEntry?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 最近播放：历史第一条（Store 保证最新在前）。
@@ -544,10 +715,23 @@ struct NowView: View {
 
     private var heroHeight: CGFloat {
         #if os(macOS)
-        return 420
+        return 460
         #else
-        return 480
+        // 沉浸大图占满上部大半屏，氛围色漫到整页。
+        return 580
         #endif
+    }
+
+    private var historyTitleCount: Int {
+        Set(store.history.map(\.item.title)).count
+    }
+
+    /// 继续观看横排：同片只留最新一条，最多 10 部。
+    private var continueEntries: [HistoryEntry] {
+        var seen = Set<String>()
+        return Array(store.history.filter {
+            seen.insert($0.item.title).inserted
+        }.prefix(10))
     }
 
     var body: some View {
@@ -555,8 +739,32 @@ struct NowView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     topHero
-                    compactEntries
-                        .padding(.horizontal, 6)
+                        .overlay(alignment: .topTrailing) { heroToolbar }
+                    museWhisperCard
+                        .padding(.horizontal, 10)
+                        .padding(.top, -36)
+                        .zIndex(1)
+
+                    if !continueEntries.isEmpty {
+                        HStack {
+                            sectionTitle("继续观看")
+                            Spacer()
+                            NavigationLink {
+                                PlaybackHistoryView()
+                                    .environmentObject(store)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.headline.bold())
+                                    .foregroundStyle(.secondary)
+                                    .padding(8)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.droplet)
+                            .accessibilityLabel("全部播放历史")
+                        }
+                        .padding(.trailing, 6)
+                        continueRow
+                    }
 
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
@@ -567,13 +775,15 @@ struct NowView: View {
                     }
 
                     if !historyWallEntries.isEmpty {
-                        sectionTitle("播放历史")
-                        LazyVGrid(columns: posterColumns, spacing: 6) {
+                        sectionTitle("播放历史 · \(historyTitleCount) 部")
+                        LazyVGrid(columns: historyColumns, spacing: 12) {
                             ForEach(historyWallEntries) { entry in
-                                historyCard(entry)
+                                HistoryGridCard(entry: entry) {
+                                    resumeEntry = entry
+                                }
                             }
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 10)
                     }
 
                     if !store.favorites.isEmpty {
@@ -666,6 +876,13 @@ struct NowView: View {
             // 不要标题栏：最近播放海报直接占满上部
             .toolbar(.hidden, for: .navigationBar)
             #endif
+            .navigationDestination(isPresented: Binding(
+                get: { resumeEntry != nil },
+                set: { if !$0 { resumeEntry = nil } })) {
+                if let resumeEntry {
+                    playerDestination(resumeEntry)
+                }
+            }
             .task(id: heroItem?.id) {
                 palette = await PosterPalette.load(
                     urlString: heroItem?.pic)
@@ -690,24 +907,10 @@ struct NowView: View {
         }
     }
 
-    /// 白底 + 海报主色轻染：海报下方一层淡淡的海报色，
-    /// 往下回到纯白，始终清爽。
+    /// 全屏氛围色随海报：海报主色从顶部漫开整页，
+    /// 换一部片整页换一种光，浅色落回近白保可读。
     private var ambienceBackground: some View {
-        ZStack {
-            Color.white
-            LinearGradient(
-                colors: [ambience.scaled(1.7).color.opacity(0.32),
-                         ambience.scaled(1.7).color.opacity(0.10),
-                         Color.white],
-                startPoint: .top, endPoint: .center)
-            Circle()
-                .fill(ambience.scaled(1.7).color.opacity(0.20))
-                .frame(width: 360, height: 360)
-                .blur(radius: 90)
-                .offset(x: 150, y: -300)
-        }
-        .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.7), value: ambience)
+        AmbienceSpillBackground(ambience: ambience)
     }
 
     /// 顶部沉浸式大海报：最近播放（点按续播），
@@ -722,7 +925,8 @@ struct NowView: View {
                     item: entry.item,
                     badge: "最近播放",
                     subtitle: historySubtitle(entry),
-                    actionTitle: "继续播放")
+                    actionTitle: "继续",
+                    progress: entry.progressFraction)
             }
             .buttonStyle(.plain)
         } else if let pick = featured {
@@ -752,7 +956,8 @@ struct NowView: View {
                         .foregroundStyle(.white)
                         .lineLimit(2)
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 52)
             }
             .frame(maxWidth: .infinity)
             .frame(height: heroHeight)
@@ -762,7 +967,8 @@ struct NowView: View {
 
     private func heroPoster(item: VodItem, badge: String,
                             subtitle: String,
-                            actionTitle: String) -> some View {
+                            actionTitle: String,
+                            progress: Double? = nil) -> some View {
         ZStack(alignment: .bottomLeading) {
             if let pic = item.pic, let picURL = URL(string: pic) {
                 CachedPosterImage(url: picURL, maxPixel: 1100) { image in
@@ -792,37 +998,62 @@ struct NowView: View {
             LinearGradient(colors: [.black.opacity(0.45), .clear],
                            startPoint: .top, endPoint: .center)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(badge)
                     .font(.subheadline.bold())
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.amber)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(Theme.amberGradient, in: Capsule())
+                    .liquidGlassCapsule(tint: Theme.amber, onDark: true)
                 Text(item.title)
-                    .font(.title.bold())
+                    .font(.system(size: 44, weight: .black,
+                                  design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                    .minimumScaleFactor(0.65)
+                    .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(2)
                 }
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                    Text(actionTitle).fontWeight(.bold)
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        if let progress {
+                            ZStack {
+                                Circle().stroke(.black.opacity(0.25),
+                                                lineWidth: 3.5)
+                                Circle()
+                                    .trim(from: 0,
+                                          to: max(0.02, progress))
+                                    .stroke(.black,
+                                            style: StrokeStyle(
+                                                lineWidth: 3.5,
+                                                lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                            }
+                            .frame(width: 20, height: 20)
+                        } else {
+                            Image(systemName: "play.fill")
+                        }
+                        Text(actionTitle).fontWeight(.bold)
+                        if let progress {
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .fontWeight(.bold)
+                        }
+                    }
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 11)
+                    .background(Theme.amberGradient, in: Capsule())
+                    .shadow(color: Theme.amber.opacity(0.45), radius: 12)
                 }
-                .font(.headline)
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(Theme.amberGradient, in: Capsule())
-                .shadow(color: Theme.amber.opacity(0.4), radius: 10)
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 52)
+            .padding(.top, 16)
         }
         .frame(maxWidth: .infinity)
         .frame(height: heroHeight)
@@ -832,108 +1063,218 @@ struct NowView: View {
         .accessibilityLabel("\(badge)，\(item.title)，\(subtitle)")
     }
 
-    /// 紧凑入口：问 Muse / 今晚看这个并排小卡，
-    /// 不再占一整块大字区。
-    private var compactEntries: some View {
-        HStack(spacing: 10) {
+    /// 头图右上玻璃胶囊工具栏：问 Muse / 换一部 / 播放历史。
+    /// 别人只有工具，Muse 这颗胶囊里住着助手本人。
+    private var heroToolbar: some View {
+        HStack(spacing: 4) {
             NavigationLink {
                 AIChatView().environmentObject(store)
             } label: {
-                HStack(spacing: 10) {
-                    AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
-                        .frame(width: 36, height: 36)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(
-                            Theme.amber.opacity(0.8), lineWidth: 2))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("问 Muse")
-                            .font(.headline)
-                            .foregroundStyle(.black)
-                        Text("今晚看什么")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .liquidGlass(cornerRadius: 18, interactive: true)
+                Image(systemName: "sparkles")
+                    .font(.headline)
+                    .foregroundStyle(Theme.amber)
+                    .frame(width: 40, height: 36)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.droplet)
-
-            if let pick = featured {
-                HStack(spacing: 10) {
-                    NavigationLink {
-                        tonightDestination(pick.item)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "sparkles")
-                                .font(.title3)
-                                .foregroundStyle(Theme.amber)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("今晚看这个")
-                                    .font(.headline)
-                                    .foregroundStyle(.black)
-                                Text(pick.item.title)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
+            .accessibilityLabel("问 Muse")
+            if tonightPicks.count > 1 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.45)) {
+                        heroIndex += 1
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 36)
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if tonightPicks.count > 1 {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.45)) {
-                                heroIndex += 1
-                            }
-                        } label: {
-                            Image(systemName:
-                                "arrow.triangle.2.circlepath")
-                                .font(.headline)
-                                .foregroundStyle(.secondary)
-                                .padding(6)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.droplet)
-                        .accessibilityLabel("换一部")
-                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .liquidGlass(cornerRadius: 18, tint: Theme.amber,
-                             interactive: true)
+                .buttonStyle(.droplet)
+                .accessibilityLabel("换一部")
             }
+            NavigationLink {
+                PlaybackHistoryView().environmentObject(store)
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel("播放历史")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .liquidGlassCapsule(onDark: true)
+        .padding(.top, 54)
+        .padding(.trailing, 12)
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// Muse 耳语卡：压在头图下沿的玻璃卡，Muse 本人
+    /// 记得你看到哪——前情回顾只讲已看的，绝不剧透。
+    private var museWhisperCard: some View {
+        NavigationLink {
+            AIChatView().environmentObject(store)
+        } label: {
+            HStack(spacing: 12) {
+                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                    .frame(width: 46, height: 46)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber.opacity(0.85), lineWidth: 2))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(whisperTitle)
+                        .font(.headline)
+                        .foregroundStyle(Theme.isLight ? .black : .white)
+                        .lineLimit(1)
+                    Text(whisperText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.amber)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlass(cornerRadius: 22, tint: Theme.amber,
+                         interactive: true, strong: true)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("\(whisperTitle)。\(whisperText)")
+    }
+
+    private var whisperTitle: String {
+        if recentEntry != nil {
+            return "Muse 记得你看到哪了"
+        }
+        return "问 Muse，今晚看什么"
+    }
+
+    private var whisperText: String {
+        if let entry = recentEntry {
+            var text = "《\(entry.item.title)》\(entry.episodeTitle)"
+            if entry.positionSeconds > 5 {
+                text += "，从 \(WatchTime.text(entry.positionSeconds)) 接着看"
+            }
+            return text + "。前情回顾问我，只讲你看过的，不剧透。"
+        }
+        if let pick = featured {
+            return "今晚我替你挑了《\(pick.item.title)》——\(TonightPick.reasonText(pick))"
+        }
+        return "导入订阅后，我陪你挑片、陪你看，还记得你的口味。"
+    }
+
+    /// 继续观看横排大卡：宽幅海报 + 进度条 + 百分比。
+    private var continueRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 12) {
+                ForEach(continueEntries) { entry in
+                    continueCard(entry)
+                        .onTapGesture { resumeEntry = entry }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
         }
     }
 
-    /// 历史大海报卡：大图 + 集名/进度，点按续播，长按删除。
-    private func historyCard(_ entry: HistoryEntry) -> some View {
-        NavigationLink {
-            playerDestination(entry)
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                PosterCard(item: entry.item)
-                Text(historySubtitle(entry))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
-                    .padding(.horizontal, 2)
+    private func continueCard(_ entry: HistoryEntry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                CachedPosterImage(
+                    url: entry.item.pic.flatMap(URL.init(string:)),
+                    maxPixel: 700) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ZStack {
+                        LinearGradient(
+                            colors: [Theme.amber.opacity(0.45),
+                                     Theme.amberDeep.opacity(0.30)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                        Image(systemName: "film")
+                            .font(.title)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                .frame(width: 252, height: 142)
+                .clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.65)],
+                               startPoint: .center, endPoint: .bottom)
+                if let fraction = entry.progressFraction {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.35))
+                            Capsule().fill(Theme.amber)
+                                .frame(width: geo.size.width
+                                       * max(0.02, fraction))
+                        }
+                    }
+                    .frame(height: 4)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                }
             }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button(role: .destructive) {
-                store.removeHistory(entry)
-            } label: {
-                Label("删除这条历史", systemImage: "trash")
+            .frame(width: 252, height: 142)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(alignment: .topLeading) {
+                Button {
+                    store.toggleFavorite(entry.item)
+                } label: {
+                    Image(systemName: store.isFavorite(entry.item)
+                          ? "heart.fill" : "heart")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(store.isFavorite(entry.item)
+                                         ? Theme.amber : .white)
+                        .padding(7)
+                        .liquidGlassCircle(onDark: true)
+                }
+                .buttonStyle(.droplet)
+                .padding(8)
+                .accessibilityLabel(store.isFavorite(entry.item)
+                                    ? "取消收藏" : "收藏")
             }
+            .overlay(alignment: .bottomTrailing) {
+                if let fraction = entry.progressFraction {
+                    ProgressRingPill(fraction: fraction)
+                        .padding(8)
+                        .padding(.bottom, 6)
+                }
+            }
+            Text(entry.item.title)
+                .font(.headline)
+                .lineLimit(1)
+            Text(continueSubtitle(entry))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .frame(width: 252, alignment: .leading)
+        .posterReveal(seed: entry.item.title)
+    }
+
+    private func continueSubtitle(_ entry: HistoryEntry) -> String {
+        var parts = [entry.episodeTitle]
+        if entry.positionSeconds > 5 {
+            parts.append("从 \(WatchTime.text(entry.positionSeconds)) 继续")
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 历史三列墙（电视自适应大列）。
+    private var historyColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 230), spacing: 18)]
+        #else
+        Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        #endif
     }
 
     private func historySubtitle(_ entry: HistoryEntry) -> String {
@@ -2967,12 +3308,51 @@ struct SettingsView: View {
 }
 
 
-/// Playback history list (Settings → 播放历史). Tapping an entry resumes
-/// playback at the saved position; entries can be deleted one by one or
-/// cleared all at once.
+/// 播放历史：氛围色随最近一部海报，玻璃搜索胶囊，
+/// 三列海报墙 + 进度% + 从几点继续，点按续播。
+/// Muse 的不同：顶部耳语卡记得你看到哪，前情回顾不剧透。
 struct PlaybackHistoryView: View {
     @EnvironmentObject private var store: Store
     @State private var confirmingClear = false
+    @State private var query = ""
+    @State private var sort = "recent"
+    @State private var palette: PosterRGB?
+    @State private var resumeEntry: HistoryEntry?
+
+    /// 同片只留最新一条。
+    private var deduped: [HistoryEntry] {
+        var seen = Set<String>()
+        return store.history.filter {
+            seen.insert($0.item.title).inserted
+        }
+    }
+
+    private var visible: [HistoryEntry] {
+        var list = deduped
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            list = list.filter {
+                $0.item.title.localizedCaseInsensitiveContains(q)
+                    || $0.episodeTitle.localizedCaseInsensitiveContains(q)
+            }
+        }
+        switch sort {
+        case "progress":
+            list.sort {
+                ($0.progressFraction ?? -1) > ($1.progressFraction ?? -1)
+            }
+        case "title":
+            list.sort { $0.item.title < $1.item.title }
+        default:
+            break
+        }
+        return list
+    }
+
+    private var ambience: PosterRGB {
+        (palette ?? PosterRGB.fallback(
+            forTitle: deduped.first?.item.title ?? "Muse One")).ambience
+    }
 
     var body: some View {
         Group {
@@ -2980,52 +3360,56 @@ struct PlaybackHistoryView: View {
                 EmptyHint(title: "还没有播放历史",
                           message: "看过的影片会自动记在这里，点一下就能接着看。")
             } else {
-                List(store.history) { entry in
-                    NavigationLink {
-                        PlayerView(
-                            title: "\(entry.item.title) · \(entry.episodeTitle)",
-                            urlString: entry.episodeURL,
-                            vodItem: entry.item,
-                            episode: Episode(
-                                sourceName: "",
-                                title: entry.episodeTitle,
-                                urlString: entry.episodeURL
-                            )
-                        )
-                    } label: {
-                        HistoryRow(entry: entry)
-                    }
-                    .listRowBackground(Color.clear)
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            store.removeHistory(entry)
-                        } label: {
-                            Label("删除这条记录", systemImage: "trash")
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        header
+                        searchCapsule
+                        museNote
+                        Text("\(visible.count) 部影片")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                        if visible.isEmpty {
+                            EmptyHint(title: "没找到",
+                                      message: "换个片名再搜搜。")
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 14) {
+                                ForEach(visible) { entry in
+                                    HistoryGridCard(entry: entry) {
+                                        resumeEntry = entry
+                                    }
+                                }
+                            }
                         }
                     }
-                    #if !os(tvOS)
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            store.removeHistory(entry)
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                    }
-                    #endif
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
                 }
-                #if !os(tvOS)
-                .scrollContentBackground(.hidden)
-                #endif
             }
         }
-        .cinemaBackground()
+        .background { AmbienceSpillBackground(ambience: ambience) }
         .navigationTitle("播放历史")
-        .toolbar {
-            if !store.history.isEmpty {
-                Button("清空", role: .destructive) {
-                    confirmingClear = true
-                }
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+        .navigationDestination(isPresented: Binding(
+            get: { resumeEntry != nil },
+            set: { if !$0 { resumeEntry = nil } })) {
+            if let resumeEntry {
+                PlayerView(
+                    title: "\(resumeEntry.item.title) · \(resumeEntry.episodeTitle)",
+                    urlString: resumeEntry.episodeURL,
+                    vodItem: resumeEntry.item,
+                    episode: Episode(
+                        sourceName: "",
+                        title: resumeEntry.episodeTitle,
+                        urlString: resumeEntry.episodeURL))
             }
+        }
+        .task(id: deduped.first?.item.pic) {
+            palette = await PosterPalette.load(
+                urlString: deduped.first?.item.pic)
         }
         .confirmationDialog("清空全部播放历史？", isPresented: $confirmingClear,
                             titleVisibility: .visible) {
@@ -3037,75 +3421,122 @@ struct PlaybackHistoryView: View {
             Text("共 \(store.history.count) 条记录，清空后无法恢复。")
         }
     }
-}
 
-private struct HistoryRow: View {
-    let entry: HistoryEntry
+    private var columns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 230), spacing: 18)]
+        #else
+        Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        #endif
+    }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            poster
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.item.title)
-                    .font(.subheadline.bold())
-                    .lineLimit(1)
-                Text(entry.episodeTitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                HStack(spacing: 8) {
-                    if entry.positionSeconds > 5 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "play.fill")
-                                .font(.caption2)
-                            Text("看到 \(Self.timeText(entry.positionSeconds))")
-                                .font(.caption2)
-                        }
+    /// 大标题 + 玻璃胶囊工具栏（排序 / 清空）。
+    private var header: some View {
+        HStack(alignment: .center) {
+            Text("播放历史")
+                .font(.system(size: 34, weight: .black, design: .rounded))
+            Spacer()
+            HStack(spacing: 4) {
+                Menu {
+                    Button("最近观看") { sort = "recent" }
+                    Button("进度最高") { sort = "progress" }
+                    Button("片名排序") { sort = "title" }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.headline)
                         .foregroundStyle(Theme.amber)
+                        .frame(width: 42, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("排序")
+                Menu {
+                    Button("清空全部", role: .destructive) {
+                        confirmingClear = true
                     }
-                    Text(Self.dateText(entry.updatedAt))
-                        .font(.caption2)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .frame(width: 42, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("更多")
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .liquidGlassCapsule(interactive: true, strong: true)
+        }
+        .padding(.top, 6)
+    }
+
+    private var searchCapsule: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("搜索播放历史", text: $query)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索")
             }
-            Spacer()
         }
-        .padding(.vertical, 2)
+        .font(.headline)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .liquidGlassCapsule(interactive: true, strong: true)
     }
 
-    @ViewBuilder
-    private var poster: some View {
-        if let pic = entry.item.pic, let url = URL(string: pic) {
-            CachedPosterImage(url: url) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                Color.black.opacity(0.05)
-            }
-            .frame(width: 46, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.black.opacity(0.05))
-                Image(systemName: "play.rectangle")
+    /// Muse 耳语：记得最近看到哪，点进去问前情回顾。
+    private var museNote: some View {
+        NavigationLink {
+            AIChatView().environmentObject(store)
+        } label: {
+            HStack(spacing: 12) {
+                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                    .frame(width: 42, height: 42)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber.opacity(0.85), lineWidth: 2))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Muse 记得你看到哪了")
+                        .font(.headline)
+                        .foregroundStyle(Theme.isLight ? .black : .white)
+                    Text(noteText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "sparkles")
                     .foregroundStyle(Theme.amber)
             }
-            .frame(width: 46, height: 64)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlass(cornerRadius: 20, tint: Theme.amber,
+                         interactive: true, strong: true)
         }
+        .buttonStyle(.droplet)
     }
 
-    private static func timeText(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        if total >= 3600 {
-            return "\(total / 3600):\(String(format: "%02d", (total % 3600) / 60)):\(String(format: "%02d", total % 60))"
+    private var noteText: String {
+        guard let entry = deduped.first else {
+            return "看过的我都记着，回来接着看。"
         }
-        return "\(total / 60):\(String(format: "%02d", total % 60))"
-    }
-
-    private static func dateText(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter.string(from: date)
+        var text = "《\(entry.item.title)》\(entry.episodeTitle)"
+        if let percent = entry.progressPercentText {
+            text += "，已看 \(percent)"
+        } else if entry.positionSeconds > 5 {
+            text += "，从 \(WatchTime.text(entry.positionSeconds)) 继续"
+        }
+        return text + "。前情回顾问我，不剧透。"
     }
 }
 

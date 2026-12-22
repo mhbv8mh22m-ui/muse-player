@@ -11,6 +11,7 @@ struct DiscoverItem: Identifiable {
 }
 
 struct DiscoverView: View {
+    @EnvironmentObject private var store: Store
     @AppStorage("tmdbKey") private var tmdbKey = ""
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
@@ -23,6 +24,7 @@ struct DiscoverView: View {
     @State private var page = 1
     @State private var loadingMore = false
     @State private var hasMore = true
+    @State private var palette: PosterRGB?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 沉浸式头图（真机反馈）：大海报填满上部，
@@ -34,8 +36,19 @@ struct DiscoverView: View {
         #elseif os(macOS)
         return 420
         #else
-        return 480
+        return 560
         #endif
+    }
+
+    private var heroItem: DiscoverItem? {
+        guard !sortedItems.isEmpty else { return nil }
+        return sortedItems[min(heroIndex, min(8, sortedItems.count) - 1)]
+    }
+
+    /// 全屏氛围色随当前头图海报走，轮播换图整页换光。
+    private var ambience: PosterRGB {
+        (palette ?? PosterRGB.fallback(
+            forTitle: heroItem?.title ?? "发现")).ambience
     }
 
     /// Large-poster wall pages: 4 posters (2 x 2) per page,
@@ -118,28 +131,58 @@ struct DiscoverView: View {
                                         LinearGradient(
                                             colors: [.black.opacity(0.5), .clear],
                                             startPoint: .top, endPoint: .center)
-                                        VStack(spacing: 6) {
+                                        VStack(spacing: 8) {
                                             Text(item.title)
-                                                .font(.title.bold())
+                                                .font(.system(
+                                                    size: 46, weight: .black,
+                                                    design: .rounded))
                                                 .foregroundStyle(.white)
                                                 .multilineTextAlignment(.center)
                                                 .lineLimit(2)
-                                                .minimumScaleFactor(0.8)
-                                                .padding(.horizontal, 20)
-                                            Text([item.year,
-                                                  item.rating.map { "评分 " + $0 }]
-                                                .compactMap { $0 }
-                                                .joined(separator: " · "))
+                                                .minimumScaleFactor(0.6)
+                                                .shadow(color: .black.opacity(0.5),
+                                                        radius: 10, y: 3)
+                                                .padding(.horizontal, 18)
+                                            if let overview = item.overview,
+                                               !overview.isEmpty {
+                                                Text(overview)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(
+                                                        .white.opacity(0.88))
+                                                    .multilineTextAlignment(.center)
+                                                    .lineLimit(2)
+                                                    .padding(.horizontal, 28)
+                                            }
+                                            // 真实评分玻璃行，不编匹配度
+                                            HStack(spacing: 8) {
+                                                if let rating = item.rating {
+                                                    Label(rating,
+                                                          systemImage: "star.fill")
+                                                        .foregroundStyle(Theme.amber)
+                                                }
+                                                if let year = item.year,
+                                                   !year.isEmpty {
+                                                    Text(year)
+                                                        .foregroundStyle(.white)
+                                                }
+                                                Text(source == "douban"
+                                                     ? "豆瓣热门" : "TMDB 趋势")
+                                                    .foregroundStyle(
+                                                        .white.opacity(0.85))
+                                            }
+                                            .font(.subheadline.bold())
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 7)
+                                            .liquidGlassCapsule(onDark: true)
+                                            Text(museLine(for: item))
                                                 .font(.subheadline)
-                                                .foregroundStyle(.white.opacity(0.85))
-                                            Text("\(92 - index * 3)% 匹配")
-                                                .font(.subheadline.bold())
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 4)
-                                                .liquidGlassCapsule(onDark: true)
-                                                .foregroundStyle(Theme.amber)
+                                                .foregroundStyle(
+                                                    .white.opacity(0.92))
+                                                .multilineTextAlignment(.center)
+                                                .lineLimit(2)
+                                                .padding(.horizontal, 24)
                                         }
-                                        .padding(.bottom, 20)
+                                        .padding(.bottom, 26)
                                     }
                                     .tag(index)
                                 }
@@ -210,7 +253,7 @@ struct DiscoverView: View {
               }
               headerOverlay
             }
-            .cinemaBackground()
+            .background { AmbienceSpillBackground(ambience: ambience) }
             .navigationTitle("发现")
             #if os(iOS)
             // 不要标题栏：「发现」透明大字直接浮在海报墙里
@@ -240,7 +283,25 @@ struct DiscoverView: View {
                 }
             }
             .task(id: source) { await load() }
+            .task(id: heroItem?.poster) {
+                palette = await PosterPalette.load(
+                    urlString: heroItem?.poster)
+            }
         }
+    }
+
+    /// Muse 一句话：只引用真实评分/年份，不编造匹配度。
+    private func museLine(for item: DiscoverItem) -> String {
+        if let rating = item.rating, let value = Double(rating) {
+            if value >= 8.5 {
+                return "Muse：评分 \(rating)，这部值得今晚留给它。"
+            }
+            if value >= 7.5 {
+                return "Muse：评分 \(rating)，口碑稳，想看就点海报墙找源。"
+            }
+            return "Muse：评分 \(rating)，先看看简介合不合口味。"
+        }
+        return "Muse：这部正在热播，点开海报墙就能找源开看。"
     }
 
     /// 浮在海报墙上的头部：「发现」透明大字 + 玻璃控件。
@@ -258,18 +319,46 @@ struct DiscoverView: View {
                             radius: 6, y: 2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Menu {
-                    Button("热度排序") { sort = "hot" }
-                    Button("评分排序") { sort = "rating" }
-                    Button("年份排序") { sort = "year" }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.headline)
-                        .foregroundStyle(Theme.amber)
-                        .padding(10)
-                        .liquidGlassCircle(onDark: true)
+                HStack(spacing: 4) {
+                    NavigationLink {
+                        AIChatView().environmentObject(store)
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .font(.headline)
+                            .foregroundStyle(Theme.amber)
+                            .frame(width: 42, height: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel("问 Muse")
+                    Menu {
+                        Button("热度排序") { sort = "hot" }
+                        Button("评分排序") { sort = "rating" }
+                        Button("年份排序") { sort = "year" }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("排序")
+                    Button {
+                        Task { await load() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel("刷新")
                 }
-                .padding(.top, 10)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .liquidGlassCapsule(onDark: true)
+                .padding(.top, 14)
             }
             Picker("", selection: $source) {
                 Text("豆瓣热门").tag("douban")
@@ -553,11 +642,11 @@ struct DiscoverCard: View {
                           lineWidth: focused ? 3.5 : 0))
         .overlay(alignment: .topTrailing) {
             if let rating = item.rating {
-                Text(rating)
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(Theme.amber, in: Capsule())
-                    .foregroundStyle(.black)
+                Label(rating, systemImage: "star.fill")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .liquidGlassCapsule(tint: Theme.amber, onDark: true)
+                    .foregroundStyle(Theme.amber)
                     .padding(6)
             }
         }
