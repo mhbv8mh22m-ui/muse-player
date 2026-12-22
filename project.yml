@@ -18,11 +18,9 @@ packages:
   VLCKit:
     url: https://code.videolan.org/videolan/VLCKit.git
     branch: master
-  # 强核 mpv：只选 LGPL 产品 MPVKit（勿选 MPVKit-GPL，见 KERNEL.md）。
-  # 锁定版本，避免二进制包漂移；升级时改这里并跑 CI。
-  MPVKit:
-    url: https://github.com/mpvkit/MPVKit.git
-    exactVersion: "1.1.1"
+  # 强核 mpv/MPVKit 暂时停用（2026-12-23）：2.0 构建装不上，
+  # 先去掉其嵌套框架验证安装；恢复时加回 MPVKit 1.1.1 LGPL 产品
+  # 并在 iOS/tvOS dependencies 重新链接（见 KERNEL.md）。
 
 targets:
   Muse-iOS:
@@ -70,8 +68,6 @@ targets:
       - target: MuseWidget
         embed: true
       - package: VLCKit
-      - package: MPVKit
-        product: MPVKit
 
   Muse-macOS:
     type: application
@@ -134,8 +130,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "3"
     dependencies:
       - package: VLCKit
-      - package: MPVKit
-        product: MPVKit
 
   MuseTests:
     type: bundle.unit-test
