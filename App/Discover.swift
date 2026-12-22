@@ -47,6 +47,10 @@ struct DiscoverView: View {
     }
 
     private var columns: [GridItem] {
+        #if os(tvOS)
+        // 电视上海报墙铺满：约 7 列大海报，焦点放大不挤。
+        return [GridItem(.adaptive(minimum: 230), spacing: 18)]
+        #else
         switch layout {
         case "grid2":
             return [GridItem(.flexible(), spacing: 6),
@@ -56,6 +60,7 @@ struct DiscoverView: View {
         default:
             return Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
         }
+        #endif
     }
 
     var body: some View {

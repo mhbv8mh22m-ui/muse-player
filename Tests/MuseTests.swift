@@ -954,3 +954,53 @@ extension MuseTests {
         XCTAssertEqual(result.decision, .stay)
     }
 }
+
+extension MuseTests {
+    @MainActor
+    func testHistoryPendingNotResurrectedAfterClear() {
+        let store = Store()
+        store.clearHistory()
+        var item = VodItem(siteKey: "a", siteName: "源", vodId: "1",
+                           title: "测试片")
+        item.playURL = "第1集$https://example.com/1.m3u8"
+        let episode = Episode(sourceName: "线路1", title: "第1集",
+                              urlString: "https://example.com/1.m3u8")
+        store.recordProgress(item: item, episode: episode, position: 120)
+        XCTAssertEqual(store.history.count, 1)
+        store.clearHistory()
+        store.flushPendingSaves()
+        XCTAssertTrue(store.history.isEmpty,
+                      "清空后待记进度不应把旧条目复活")
+        // 从头重看清掉旧续播进度。
+        store.recordProgress(item: item, episode: episode, position: 120)
+        XCTAssertEqual(store.savedPosition(forEpisodeURL: episode.urlString),
+                       120)
+        store.recordProgress(item: item, episode: episode, position: 2)
+        XCTAssertEqual(store.savedPosition(forEpisodeURL: episode.urlString),
+                       0)
+        store.clearHistory()
+    }
+
+    func testAssistantRestartCommand() {
+        XCTAssertEqual(AssistantBrain.parse("从头播放", isPlayingNow: true),
+                       .playback(.restart))
+        XCTAssertEqual(AssistantBrain.parse("回到开头", isPlayingNow: true),
+                       .playback(.restart))
+    }
+
+    @MainActor
+    func testLiveStartupStallGrace() {
+        let entries = LiveLineup.entries(from: [
+            LiveChannel(name: "CCTV-1", group: "央视",
+                        urlString: "https://a.example/1.m3u8", logo: nil),
+            LiveChannel(name: "CCTV-1", group: "央视",
+                        urlString: "https://b.example/1.m3u8", logo: nil),
+        ])
+        let controller = LivePlaybackController(entries: entries,
+                                                startIndex: 0)
+        // 起播 8 秒内的卡顿算缓冲，不触发自动换线（返回已处理）。
+        XCTAssertTrue(controller.handleStall(
+            generation: controller.generation))
+        XCTAssertEqual(controller.lineIndex, 0)
+    }
+}

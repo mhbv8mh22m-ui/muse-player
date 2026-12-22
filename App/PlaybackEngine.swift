@@ -278,7 +278,8 @@ struct PlaybackTrackInfo: Equatable, Identifiable {
 enum SubtitleCueLookup {
     static func currentText(cues: [SubtitleCue], position: Double,
                             offsetSeconds: Double) -> String {
-        let t = position - offsetSeconds
-        return cues.first { $0.start <= t && t <= $0.end }?.text ?? ""
+        // 复用二分查找：长字幕每秒多次查询不再线性扫全表。
+        CueLookup.text(in: cues, at: position - offsetSeconds,
+                       start: \.start, end: \.end, text: \.text)
     }
 }

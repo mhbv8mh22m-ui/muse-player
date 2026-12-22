@@ -28,7 +28,12 @@ struct MuseApp: App {
     private var bottomBarClearance: CGFloat {
         // 底栏实际高约 91（图标+大标签+内边距+外边距），
         // 之前 56 会让最后一行内容藏到栏下；104 留足。
+        // tvOS 焦点放大后更高，多留一点。
+        #if os(tvOS)
+        return 132
+        #else
         return 104
+        #endif
     }
 
     private var tabs: [AppTab] {
@@ -178,6 +183,8 @@ struct GlassTabBar: View {
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
+        // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
+        .focusSection()
         .onAppear {
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
                 breathe = true

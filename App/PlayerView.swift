@@ -23,6 +23,8 @@ struct PlayerView: View {
     /// 返回 false（单线路/线路试完）继续原有重连/换核逻辑。
     var onLiveStall: (() -> Bool)?
     var onLiveFailure: (() -> Bool)?
+    /// 直播时遥控上下键直接换台（少按几下，不用开数字键盘）。
+    var onLiveChannelStep: ((Int) -> Void)?
 
     @EnvironmentObject private var store: Store
     @State private var player: AVPlayer?
@@ -239,6 +241,28 @@ struct PlayerView: View {
         }
         .overlay(alignment: .bottom) { subtitleOverlay }
         .overlay(alignment: .bottomTrailing) { companionOverlay }
+        .overlay { seekHintView }
+        #if os(tvOS)
+        // VLC 内核同样支持遥控：左右快退/快进、播放暂停键、
+        // 直播上下换台（此前只有系统核有，TV 上换核就失灵）。
+        .focusable()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left:
+                commandCenter.send(.seek(-10)); showSeekHint(-10)
+            case .right:
+                commandCenter.send(.seek(10)); showSeekHint(10)
+            case .up: if isLive { onLiveChannelStep?(-1) }
+            case .down: if isLive { onLiveChannelStep?(1) }
+            default: break
+            }
+        }
+        .onPlayPauseCommand {
+            commandCenter.send(vlcPlaying ? .pause : .resume)
+            vlcPlaying.toggle()
+            isPlaying = vlcPlaying
+        }
+        #endif
         #else
         EmptyHint(title: "此格式需要 VLC 内核",
                   message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
@@ -272,6 +296,8 @@ struct PlayerView: View {
             switch direction {
             case .left: seek(by: -10)
             case .right: seek(by: 10)
+            case .up: if isLive { onLiveChannelStep?(-1) }
+            case .down: if isLive { onLiveChannelStep?(1) }
             default: break
             }
         }
@@ -529,6 +555,14 @@ struct PlayerView: View {
             player?.rate = Float(rate)
             vlcPlaying = true
             isPlaying = true
+        case .restart:
+            if !useVLC {
+                player?.seek(to: .zero)
+                seekHint = "回到开头"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                    seekHint = ""
+                }
+            }
         case .seek(let seconds):
             if !useVLC { seek(by: seconds) }
             // VLC 内核由 VLCPlayerView 收到同一指令执行快进/快退。
@@ -1020,6 +1054,10 @@ struct PlayerView: View {
         guard let player else { return }
         let target = max(0, player.currentTime().seconds + seconds)
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        showSeekHint(seconds)
+    }
+
+    private func showSeekHint(_ seconds: Double) {
         withAnimation {
             seekHint = seconds >= 0
                 ? "快进 \(Int(seconds)) 秒" : "快退 \(Int(-seconds)) 秒"

@@ -973,6 +973,8 @@ struct AIChatView: View {
             reply("暂停啦，我守着进度等你。")
         case .resume:
             reply("继续播放，陪你看。")
+        case .restart:
+            reply("好，回到开头重新看。")
         case .seek(let seconds):
             reply(seconds >= 0 ? "快进 \(Int(seconds)) 秒。"
                                : "快退 \(Int(-seconds)) 秒。")

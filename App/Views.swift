@@ -154,6 +154,7 @@ private struct DropletPressLabel<Label: View>: View {
     let isPressed: Bool
     @ViewBuilder let label: () -> Label
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isFocused) private var focused
     @State private var ripples: [Int] = []
     @State private var nextRipple = 0
 
@@ -165,6 +166,13 @@ private struct DropletPressLabel<Label: View>: View {
                          anchor: .bottom)
             .offset(y: isPressed ? 2 : 0)
             .brightness(isPressed ? 0.08 : 0)
+            // tvOS 遥控焦点：自定义按钮样式没有系统焦点高亮，
+            // 这里统一放大 + 琥珀光晕，沙发上看得清焦点在哪。
+            .scaleEffect(focused && !isPressed ? 1.05 : 1)
+            .shadow(color: focused ? Theme.amber.opacity(0.75) : .clear,
+                    radius: focused ? 18 : 0, y: 6)
+            .animation(.spring(response: 0.28, dampingFraction: 0.8),
+                       value: focused)
             .overlay {
                 GeometryReader { geo in
                     ZStack {
@@ -414,6 +422,19 @@ struct PosterCard: View {
                    value: focused)
         #endif
         .posterReveal(seed: item.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(posterAccessibilityLabel)
+    }
+
+    private var posterAccessibilityLabel: String {
+        var parts = [item.title]
+        if let remarks = item.remarks, !remarks.isEmpty {
+            parts.append(remarks)
+        }
+        if let score = item.score, !score.isEmpty, score != "0.0" {
+            parts.append("评分 \(score)")
+        }
+        return parts.joined(separator: "，")
     }
 }
 
@@ -581,6 +602,11 @@ struct NowView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .onAppear {
+                                    // 预取后面两屏海报，滚动到时已在缓存
+                                    let next = catalogCandidates
+                                        .dropFirst(index + 1).prefix(18)
+                                        .compactMap { $0.pic.flatMap(URL.init(string:)) }
+                                    PosterImageLoader.prefetch(urls: next)
                                     // 接近墙底（最后几张）自动续载
                                     if index >= catalogCandidates.count - 6 {
                                         Task { await loadMoreCatalog() }

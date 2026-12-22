@@ -82,11 +82,35 @@ enum PosterImageLoader {
         memoryCache.object(forKey: key(url, maxPixel) as NSString)?.image
     }
 
+    /// 失败负缓存：坏海报链接（404/防盗链）滚动时不再反复重试，
+    /// 5 分钟后才再试，避免海报墙被死链拖住、流量白耗。
+    private static let failureLock = NSLock()
+    private static var failures: [String: Date] = [:]
+    static let failureTTL: TimeInterval = 300
+
+    static func isRecentlyFailed(_ cacheKey: String,
+                                 now: Date = Date()) -> Bool {
+        failureLock.lock(); defer { failureLock.unlock() }
+        guard let at = failures[cacheKey] else { return false }
+        if now.timeIntervalSince(at) > failureTTL {
+            failures.removeValue(forKey: cacheKey)
+            return false
+        }
+        return true
+    }
+
+    private static func markFailed(_ cacheKey: String) {
+        failureLock.lock(); defer { failureLock.unlock() }
+        if failures.count > 600 { failures.removeAll() }
+        failures[cacheKey] = Date()
+    }
+
     static func load(url: URL, maxPixel: Int) async -> CGImage? {
         let cacheKey = key(url, maxPixel)
         if let hit = memoryCache.object(forKey: cacheKey as NSString) {
             return hit.image
         }
+        if isRecentlyFailed(cacheKey) { return nil }
         // 同一张海报多处同时出现（首页/收藏/搜索）只下一次。
         let task = await Inflight.shared.task(for: cacheKey) {
             Task.detached(priority: .userInitiated) {
@@ -96,6 +120,8 @@ enum PosterImageLoader {
                 if let box {
                     memoryCache.setObject(box, forKey: cacheKey as NSString,
                                           cost: box.cost)
+                } else {
+                    markFailed(cacheKey)
                 }
                 await Inflight.shared.finish(cacheKey)
                 return box
@@ -114,7 +140,10 @@ enum PosterImageLoader {
         }
     }
 
-    static func clearMemoryCache() { memoryCache.removeAllObjects() }
+    static func clearMemoryCache() {
+        memoryCache.removeAllObjects()
+        failureLock.lock(); failures.removeAll(); failureLock.unlock()
+    }
 
     private static func key(_ url: URL, _ maxPixel: Int) -> String {
         "\(maxPixel)|\(url.absoluteString)"
@@ -162,10 +191,12 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
     @ViewBuilder var content: (Image) -> Content
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var loaded: CGImage?
+    @State private var loadedKey = ""
 
     var body: some View {
         Group {
-            if let image = loaded ?? url.flatMap({
+            if let image = (loadedKey == (url?.absoluteString ?? "")
+                            ? loaded : nil) ?? url.flatMap({
                 PosterImageLoader.cached(url: $0, maxPixel: maxPixel)
             }) {
                 content(Image(decorative: image, scale: 1))
@@ -174,7 +205,10 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
             }
         }
         .task(id: url?.absoluteString ?? "") {
-            guard let url else { loaded = nil; return }
+            guard let url else { loaded = nil; loadedKey = ""; return }
+            // 单元格复用换了海报：先清掉上一张，绝不串图闪现。
+            if loadedKey != url.absoluteString { loaded = nil }
+            loadedKey = url.absoluteString
             if let hit = PosterImageLoader.cached(url: url,
                                                   maxPixel: maxPixel) {
                 loaded = hit

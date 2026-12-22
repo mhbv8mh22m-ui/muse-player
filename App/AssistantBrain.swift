@@ -194,7 +194,7 @@ final class MusePresence: ObservableObject {
 // MARK: - 播放控制指令（助手 -> 播放页）
 
 enum PlayerCommand: Equatable {
-    case pause, resume, nextEpisode, previousEpisode
+    case pause, resume, nextEpisode, previousEpisode, restart
     case seek(Double)          // 相对秒数，正负
     case rate(Double)
     case mute(Bool)
@@ -588,6 +588,10 @@ enum AssistantBrain {
         }
         if ["慢一点", "减速", "再慢点"].contains(where: t.contains) {
             return .rateStep(-0.25)
+        }
+        if ["从头播放", "从头看", "回到开头", "跳到开头", "重新播放这一集"]
+            .contains(where: t.contains) {
+            return .playback(.restart)
         }
         if t.contains("快进") {
             return .playback(.seek(seconds(in: t) ?? 10))

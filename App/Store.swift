@@ -240,7 +240,16 @@ final class Store: ObservableObject {
     }
 
     func recordProgress(item: VodItem, episode: Episode, position: Double) {
-        guard position > 5 else { return }
+        guard position > 5 else {
+            // 从头重看这一集：清掉旧进度，下次不再跳回中间。
+            if pendingProgress?.episodeURL == episode.urlString {
+                pendingProgress = nil
+            }
+            if history.contains(where: { $0.episodeURL == episode.urlString }) {
+                history.removeAll { $0.episodeURL == episode.urlString }
+            }
+            return
+        }
         let entry = HistoryEntry(
             item: item, episodeTitle: episode.title,
             episodeURL: episode.urlString,
@@ -258,6 +267,9 @@ final class Store: ObservableObject {
 
     private func publishPendingProgress() {
         guard let entry = pendingProgress else { return }
+        // 发布即清空待记进度：否则删历史/清空后 flush 会把旧条目复活，
+        // 切后台也会重复插入同一条。
+        pendingProgress = nil
         lastProgressPublish = Date()
         history.removeAll { $0.episodeURL == entry.episodeURL }
         history.insert(entry, at: 0)
@@ -329,10 +341,14 @@ final class Store: ObservableObject {
     }
 
     func removeHistory(_ entry: HistoryEntry) {
+        if pendingProgress?.episodeURL == entry.episodeURL {
+            pendingProgress = nil
+        }
         history.removeAll { $0.episodeURL == entry.episodeURL }
     }
 
     func clearHistory() {
+        pendingProgress = nil
         history = []
     }
 

@@ -198,7 +198,9 @@ final class LivePlaybackController: ObservableObject {
 
     private var triedLines: Set<Int> = [0]
     private var stallTimes: [Date] = []
-    private var lastSwitchAt = Date.distantPast
+    // 起播也算一次切换：首屏缓冲不误判卡顿自动换线。
+    private var lastSwitchAt = Date()
+    private var exhaustedBannerShown = false
 
     init(entries: [LiveChannelEntry], startIndex: Int) {
         self.entries = entries
@@ -269,7 +271,10 @@ final class LivePlaybackController: ObservableObject {
             banner = "线路 \(from + 1) 有点卡，已自动切到线路 \(next + 1)"
             return true
         case .exhausted:
-            banner = "所有线路都试过了，先在这条线上继续"
+            if !exhaustedBannerShown {
+                exhaustedBannerShown = true
+                banner = "所有线路都试过了，先在这条线上继续"
+            }
             return false
         }
     }
@@ -291,7 +296,10 @@ final class LivePlaybackController: ObservableObject {
             banner = "线路 \(from + 1) 连不上，已自动切到线路 \(next + 1)"
             return true
         case .exhausted:
-            banner = "所有线路都试过了，正在按原线路重试"
+            if !exhaustedBannerShown {
+                exhaustedBannerShown = true
+                banner = "所有线路都试过了，正在按原线路重试"
+            }
             return false
         case .stay:
             return false
@@ -309,6 +317,7 @@ final class LivePlaybackController: ObservableObject {
     private func resetLineState() {
         triedLines = [lineIndex]
         stallTimes = []
+        exhaustedBannerShown = false
         lastSwitchAt = Date()
     }
 }
@@ -370,7 +379,8 @@ struct LivePlayerView: View {
             onLiveStall: { controller.handleStall(generation: generation) },
             onLiveFailure: {
                 controller.handleFailure(generation: generation)
-            }
+            },
+            onLiveChannelStep: { controller.stepChannel($0) }
         )
         .id(generation)
         .overlay(alignment: .topTrailing) { channelBadge(entry) }
@@ -445,6 +455,7 @@ struct LivePlayerView: View {
             }
         }
         .padding(14)
+        .focusSection()
     }
 
     private func controlButton(_ title: String, systemImage: String,
@@ -458,7 +469,7 @@ struct LivePlayerView: View {
                 .overlay(Capsule().strokeBorder(
                     Theme.amber.opacity(0.7), lineWidth: 1.2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
     }
 }
 
