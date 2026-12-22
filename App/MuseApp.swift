@@ -48,6 +48,13 @@ struct MuseApp: App {
         return filtered.isEmpty ? [.now, .settings] : filtered
     }
 
+    /// 开场结束（播完/失败/点按跳过/兜底计时）统一入口。
+    private func dismissSplash() {
+        guard showSplash else { return }
+        withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
+        if wake.enabled { wake.start() }
+    }
+
     var body: some Scene {
         WindowGroup {
           ZStack {
@@ -109,14 +116,10 @@ struct MuseApp: App {
                     .zIndex(9)
             }
             if showSplash {
-                SplashView()
+                SplashView(onFinish: dismissSplash)
                     .transition(.opacity)
                     .zIndex(10)
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.4)) {
-                            showSplash = false
-                        }
-                    }
+                    .onTapGesture { dismissSplash() }
             }
           }
           .museReadableTextSize()
@@ -135,10 +138,11 @@ struct MuseApp: App {
           }
           .task {
               // 开场期间不启动唤醒监听（麦克风/识别引擎很重），
-              // 开场结束后再启动，冷启动更轻。
-              try? await Task.sleep(for: .seconds(10))
-              withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
-              if wake.enabled { wake.start() }
+              // 开场结束后再启动，冷启动更轻。正常由视频播完/
+              // 失败回调 dismissSplash；这里只是兜底，防任何
+              // 情况下卡在开场（真机曾黑屏只能点一下进入）。
+              try? await Task.sleep(for: .seconds(11))
+              dismissSplash()
           }
         }
     }
