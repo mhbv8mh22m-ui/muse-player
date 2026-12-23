@@ -416,12 +416,35 @@ try:
     if dup:
         print(f"::warning::ASC already has {len(dup)} build(s) numbered {bn} "
               "(other platform is OK; same platform will reject as duplicate)")
-    # Certificate inventory annotation: falsify the "cloud-signing cert was
-    # revoked by an early manual-signing run and Xcode keeps reusing it"
-    # theory. Revoked certs do not appear in this list; if no DISTRIBUTION
-    # cert is listed, cloud signing must mint a fresh one at export.
+    # Certificate cleanup + inventory. Every automatic-signed archive on an
+    # ephemeral runner mints a fresh DEVELOPMENT certificate whose private
+    # key dies with the runner, so they pile up until Apple refuses new
+    # ones ("Choose a certificate to revoke. Your account has reached the
+    # maximum number of certificates." - run #51, 10 DEVELOPMENT + 1
+    # IOS_DEVELOPMENT accumulated). Revoke all development certificates in
+    # preflight; the archive below creates the one it needs. Development
+    # certs sign nothing that ships, so this cannot break TestFlight/Ad
+    # Hoc installs. DISTRIBUTION (cloud signing) and IOS_DISTRIBUTION
+    # certs are NEVER touched here: revoking one can make builds it
+    # signed uninstallable.
     try:
         certs=get('/certificates?limit=200')['data']
+        dev=[c for c in certs if c['attributes'].get('certificateType')
+             in ('DEVELOPMENT','IOS_DEVELOPMENT')]
+        revoked=0
+        for c in dev:
+            req=urllib.request.Request(API+f"/certificates/{c['id']}",
+                method='DELETE',headers={"Authorization":f"Bearer {jwt}"})
+            try:
+                with urllib.request.urlopen(req,timeout=60): pass
+                revoked+=1
+            except Exception as e:
+                print(f"::warning::revoke development certificate "
+                      f"{c['attributes'].get('serialNumber')} failed: {e}")
+        if dev:
+            print(f"::notice::CERTS cleaned development certs: revoked "
+                  f"{revoked}/{len(dev)} (archive will mint a fresh one)")
+            certs=get('/certificates?limit=200')['data']
         desc=[]
         for c in certs:
             a=c['attributes']
@@ -429,7 +452,7 @@ try:
                         f":exp={a.get('expirationDate')}:serial={a.get('serialNumber')}")
         print(f"::notice::CERTS count={len(certs)} ["+'; '.join(desc)+"]")
     except Exception as e:
-        print(f"::warning::certificate list failed: {e}")
+        print(f"::warning::certificate cleanup/list failed: {e}")
     print(f"::notice::ASC preflight OK, uploading build {bn}")
 except urllib.error.HTTPError as e:
     print(f"::error::ASC preflight HTTP {e.code}: key/issuer/.p8 mismatch or key lacks Admin role")
