@@ -418,18 +418,26 @@ AUTH="-authenticationKeyPath $HOME/.appstoreconnect/private_keys/AuthKey_${ASC_K
 # at the top); word splitting here is intentional.
 for scheme_dest in $SCHEME_LIST; do
   scheme="${scheme_dest%%|*}"; dest="${scheme_dest##*|}"
-  echo "=== Archiving $scheme (automatic signing, 1.0 style) ==="
-  # 1.0 build 1 (the only build that ever installed) archived WITH
-  # automatic signing: -allowProvisioningUpdates lets Xcode create the
-  # cloud-managed profile + sign app/appex AND nested frameworks at
-  # archive time. Unsigned archive (CODE_SIGNING_ALLOWED=NO) left
-  # nested frameworks unsigned/ad-hoc; export did not reliably
-  # re-sign them and builds 351 etc. stayed uninstallable.
-  # -allowProvisioningDeviceRegistration covers tvOS "team has no
-  # devices" profile generation.
+  # iOS: archive WITH automatic signing (1.0 build 1 style).
+  # tvOS: archive UNSIGNED, then cloud-sign at export (destination=upload
+  # below). Automatic-signed tvOS archive needs a development provisioning
+  # profile, which the team cannot generate (no registered Apple TV
+  # device); unsigned archive skips that entirely and exportArchive with
+  # automatic signing + Admin ASC key creates the cloud-managed App Store
+  # profile (beta-reports-active) and signs app + nested frameworks.
+  # Strong kernel (MPVKit, whose nested frameworks export failed to
+  # re-sign in run #22) is removed; only VLCKit remains nested.
+  if [ "$scheme" = "Muse-tvOS" ]; then
+    ARCHIVE_LABEL="unsigned archive, cloud-sign at export"
+    ARCHIVE_SIGN_ARGS="CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="
+  else
+    ARCHIVE_LABEL="automatic signing, 1.0 style"
+    ARCHIVE_SIGN_ARGS="-allowProvisioningUpdates -allowProvisioningDeviceRegistration $AUTH"
+  fi
+  echo "=== Archiving $scheme ($ARCHIVE_LABEL) ==="
   if ! xcodebuild -project Muse.xcodeproj -scheme "$scheme" -destination "$dest" \
     -archivePath "/tmp/$scheme.xcarchive" archive \
-    -allowProvisioningUpdates -allowProvisioningDeviceRegistration $AUTH > "/tmp/$scheme-archive.log" 2>&1; then
+    $ARCHIVE_SIGN_ARGS > "/tmp/$scheme-archive.log" 2>&1; then
     tail -100 "/tmp/$scheme-archive.log"
     grep -iE "error:|ITMS" "/tmp/$scheme-archive.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme archive: $line"; done
     exit 65
@@ -448,13 +456,13 @@ for scheme_dest in $SCHEME_LIST; do
       [ -f "$xcent" ] && echo "$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
     done
   fi
-  # Nested-code signing: archive is now automatic-signed (1.0 style),
-  # so Xcode signs embedded frameworks/dylibs at archive time. Do NOT
-  # ad-hoc re-sign them here (that broke the distribution signature
-  # chain). inspect_ipa below still hard-fails if any nested code in
-  # the exported IPA is not Apple Distribution signed.
+  # Nested-code signing: iOS archive is automatic-signed; tvOS archive is
+  # unsigned and cloud export must sign nested frameworks. Do NOT ad-hoc
+  # re-sign them here (that broke the distribution signature chain).
+  # inspect_ipa below still hard-fails if any nested code in the
+  # manual-fallback IPA is not Apple Distribution signed.
   if [ -n "$APP_PATH" ] && [ -d "$APP_PATH/Frameworks" ]; then
-    echo "::notice::$scheme archive nested frameworks: $(find "$APP_PATH/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) | wc -l | tr -d ' ') (automatic-signed at archive)"
+    echo "::notice::$scheme archive nested frameworks: $(find "$APP_PATH/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) | wc -l | tr -d ' ') ($ARCHIVE_LABEL)"
   fi
   # altool platform enum is appletvos, NOT tvos (invalid -t value made
   # tvOS uploads fail to land while the run still went green pre-guard).
