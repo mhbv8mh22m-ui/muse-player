@@ -1047,9 +1047,10 @@ try:
     # arrived, so do the whole external path through the API instead:
     #   1. reuse/create an external beta group, enable its public link
     #      (small tester cap by default; TF_PUBLIC_LINK_LIMIT to change),
-    #   2. fill beta app localizations (description/feedback email;
-    #      privacyPolicyUrl only from TF_PRIVACY_POLICY_URL - never invent
-    #      a URL) - a missing description blocks beta review submission,
+    #   2. fill beta app localizations (description/feedback email/
+    #      privacyPolicyUrl, defaulting to docs/privacy.html in this
+    #      public repo; TF_PRIVACY_POLICY_URL overrides) - a missing
+    #      description or privacy URL blocks beta review submission,
     #   3. set demoAccountRequired=false + review notes on the per-app
     #      betaAppReviewDetail (contact fields only from env, never
     #      hardcoded; existing values are left alone),
@@ -1110,13 +1111,16 @@ try:
                 if not (la.get('feedbackEmail') or '').strip():
                     patch_attrs['feedbackEmail'] = os.environ.get(
                         'TF_TESTER_EMAIL', 'liu12jie345@icloud.com')
-                privacy_url = os.environ.get('TF_PRIVACY_POLICY_URL', '').strip()
+                # Default: the privacy page shipped in this (public) repo;
+                # TF_PRIVACY_POLICY_URL overrides. A missing privacy URL is
+                # a likely cause of the ASC web UI's generic external-
+                # submission error, so never leave it empty.
+                privacy_url = os.environ.get(
+                    'TF_PRIVACY_POLICY_URL',
+                    'https://raw.githubusercontent.com/mhbv8mh22m-ui/'
+                    'muse-player/main/docs/privacy.html').strip()
                 if privacy_url and not (la.get('privacyPolicyUrl') or '').strip():
                     patch_attrs['privacyPolicyUrl'] = privacy_url
-                elif not (la.get('privacyPolicyUrl') or '').strip():
-                    print(f"::warning::betaAppLocalization {la.get('locale')} has no "
-                          "privacyPolicyUrl (set TF_PRIVACY_POLICY_URL); this may "
-                          "block external beta review")
                 if patch_attrs:
                     api('PATCH', f"/betaAppLocalizations/{loc['id']}", {'data': {
                         'type': 'betaAppLocalizations', 'id': loc['id'],
