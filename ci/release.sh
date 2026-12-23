@@ -373,10 +373,50 @@ jwt=f"{head}.{body}.{b64(r+sg)}"
 def get(path):
     req=urllib.request.Request(API+path,headers={"Authorization":f"Bearer {jwt}"})
     with urllib.request.urlopen(req,timeout=60) as resp: return json.loads(resp.read())
+def patch(path,payload):
+    req=urllib.request.Request(API+path,method='PATCH',
+        data=json.dumps(payload).encode(),
+        headers={"Authorization":f"Bearer {jwt()}","Content-Type":"application/json"})
+    with urllib.request.urlopen(req,timeout=60) as resp:
+        raw=resp.read(); return json.loads(raw) if raw else {}
 try:
     apps=get('/apps?filter[bundleId]='+urllib.parse.quote('com.liujie.muse.player'))['data']
     if not apps:
         print("::error::ASC preflight: app com.liujie.muse.player not found"); sys.exit(1)
+    # Expire every 2.0 build: TestFlight surfaces the highest version, so
+    # live 2.0 builds (411/461, uninstallable) hide the 1.0 builds behind
+    # them. Expiring all 2.0 builds in preflight lets the 1.0 line show.
+    app_id=apps[0]['id']
+    expired,skipped,failed=[],0,[]
+    url=f"/builds?filter[app]={app_id}&include=preReleaseVersion&limit=200"
+    while url:
+        page=get(url)
+        prv={x['id']:x['attributes'] for x in page.get('included',[])
+             if x['type']=='preReleaseVersions'}
+        for b in page.get('data',[]):
+            rel=((b.get('relationships') or {}).get('preReleaseVersion') or {}).get('data') or {}
+            info=prv.get(rel.get('id')) or {}
+            if info.get('version')!='2.0': continue
+            a=b['attributes']
+            label=f"{info.get('platform')} 2.0({a.get('version')})"
+            if a.get('expired'):
+                skipped+=1; continue
+            if a.get('processingState')!='VALID':
+                skipped+=1; continue
+            try:
+                patch(f"/builds/{b['id']}",{'data':{'type':'builds','id':b['id'],
+                      'attributes':{'expired':True}}})
+                expired.append(label)
+            except urllib.error.HTTPError as e:
+                failed.append(f"{label} HTTP {e.code}")
+        nxt=(page.get('links') or {}).get('next')
+        url=nxt[len(API):] if nxt and nxt.startswith(API) else None
+    print(f"::notice::EXPIRE 2.0 builds expired=[{', '.join(expired) or 'none'}] "
+          f"already-expired-or-not-valid={skipped} failed=[{', '.join(failed) or 'none'}]")
+    if failed:
+        print("::error::could not expire all 2.0 builds; TestFlight would keep "
+              "hiding 1.0 builds, refusing to continue")
+        sys.exit(1)
     bn=os.environ['BUILD_NUMBER']
     dup=get(f"/builds?filter[app]={apps[0]['id']}&filter[version]={bn}&limit=10")['data']
     # Same build number on the other platform is fine; only same-platform
