@@ -26,12 +26,16 @@ targets:
   Muse-iOS:
     type: application
     platform: iOS
+    # 极简验证版：只编译 MinimalApp 单页 + 图标 + 隐私清单，
+    # 不带业务代码/VLC/Widget/开场视频（完整源码仍在 App/ 保留）。
     sources:
-      - path: App
+      - path: MinimalApp
+      - path: App/Assets.xcassets
+      - path: App/PrivacyInfo.xcprivacy
     entitlements:
       path: Generated/Muse-iOS.entitlements
       properties:
-        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.museone.app"
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
         com.apple.security.application-groups:
           - group.com.liujie.muse
     info:
@@ -61,13 +65,9 @@ targets:
         NSLocalNetworkUsageDescription: "用于连接家里的 Emby/Jellyfin/Plex 服务器"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.museone.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
-    dependencies:
-      - target: MuseWidget
-        embed: true
-      - package: VLCKit
 
   Muse-macOS:
     type: application
@@ -82,7 +82,7 @@ targets:
         com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.device.audio-input: true
-        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.museone.app"
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
     info:
       path: Generated/Muse-macOS-Info.plist
       properties:
@@ -96,7 +96,7 @@ targets:
         NSSpeechRecognitionUsageDescription: "用于把你的语音转成文字"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.museone.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_HARDENED_RUNTIME: true
 
@@ -108,7 +108,7 @@ targets:
     entitlements:
       path: Generated/Muse-tvOS.entitlements
       properties:
-        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.museone.app"
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
         com.apple.security.application-groups:
           - group.com.liujie.muse
     info:
@@ -125,7 +125,7 @@ targets:
         NSLocalNetworkUsageDescription: "用于连接家里的 Emby/Jellyfin/Plex 服务器"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.museone.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "3"
     dependencies:
@@ -164,5 +164,5 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.museone.app.widget
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player.widget
         TARGETED_DEVICE_FAMILY: "1,2"
