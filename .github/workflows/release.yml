@@ -1,27 +1,6 @@
 name: Release to TestFlight
 on:
   workflow_dispatch:
-permissions:
-  contents: read
-concurrency:
-  group: testflight-release
-  cancel-in-progress: false
-jobs:
-  release:
-    runs-on: macos-15
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - name: Archive and upload
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          TEAM_ID: ${{ secrets.TEAM_ID }}
-        run: bash ci/release.sh
-name: Release to TestFlight
-on:
-  workflow_dispatch:
     inputs:
       platforms:
         description: 'ios / tvos / both (empty = use ci/release-platforms.txt)'
