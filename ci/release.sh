@@ -1041,6 +1041,181 @@ try:
         fail(f"build {BUILD_NUMBER} VALID and in group but internal state "
              f"not ready for testing: {ready}")
     print(f"::notice::build {BUILD_NUMBER} internal state ready: {ready}")
+    # --- External beta + public link via ASC API ----------------------------
+    # The ASC web UI kept failing external submission with a generic
+    # "error processing your request" and the internal invite email never
+    # arrived, so do the whole external path through the API instead:
+    #   1. reuse/create an external beta group, enable its public link
+    #      (small tester cap by default; TF_PUBLIC_LINK_LIMIT to change),
+    #   2. fill beta app localizations (description/feedback email;
+    #      privacyPolicyUrl only from TF_PRIVACY_POLICY_URL - never invent
+    #      a URL) - a missing description blocks beta review submission,
+    #   3. set demoAccountRequired=false + review notes on the per-app
+    #      betaAppReviewDetail (contact fields only from env, never
+    #      hardcoded; existing values are left alone),
+    #   4. add this run's build(s) to the external group + whatsNew,
+    #   5. POST /betaAppReviewSubmissions per build (idempotent: skip if
+    #      a submission already exists).
+    # External install still requires Beta App Review approval; the
+    # public link exists before approval but testers cannot install
+    # until the build is APPROVED. Failures here warn with Apple's exact
+    # error (the web UI hides it) and do not undo the internal release.
+    # TF_EXTERNAL=0 disables. The full public link is NOT printed: this
+    # repo is public and Actions annotations are world-readable; copy
+    # the link from ASC > TestFlight > external group instead.
+    if os.environ.get('TF_EXTERNAL', '1') != '0':
+        try:
+            ext_name = os.environ.get('TF_EXTERNAL_GROUP', '刘杰')
+            try:
+                link_limit = max(1, min(10000, int(os.environ.get('TF_PUBLIC_LINK_LIMIT', '10'))))
+            except ValueError:
+                link_limit = 10
+            fresh_groups, _ = get_all(f'/betaGroups?filter[app]={app_id}&limit=200')
+            external = [g for g in fresh_groups if not g['attributes'].get('isInternalGroup')]
+            ext = next((g for g in external if g['attributes'].get('name') == ext_name), None) \
+                or (external[0] if external else None)
+            if ext is None:
+                _, created = api('POST', '/betaGroups', {'data': {
+                    'type': 'betaGroups',
+                    'attributes': {'name': ext_name, 'isInternalGroup': False,
+                                   'publicLinkEnabled': True,
+                                   'publicLinkLimitEnabled': True,
+                                   'publicLinkLimit': link_limit},
+                    'relationships': {'app': {'data': {'type': 'apps', 'id': app_id}}}}})
+                ext = created['data']
+                print(f"::notice::created external TestFlight group '{ext_name}'")
+            ext_id, ext_label = ext['id'], ext['attributes'].get('name')
+            api('PATCH', f"/betaGroups/{ext_id}", {'data': {
+                'type': 'betaGroups', 'id': ext_id,
+                'attributes': {'publicLinkEnabled': True,
+                               'publicLinkLimitEnabled': True,
+                               'publicLinkLimit': link_limit}}})
+            _, ext_now = api('GET', f'/betaGroups/{ext_id}')
+            ext_attrs = (ext_now.get('data') or {}).get('attributes') or {}
+            print(f"::notice::external group '{ext_label}' publicLinkEnabled="
+                  f"{ext_attrs.get('publicLinkEnabled')} limit={ext_attrs.get('publicLinkLimit')} "
+                  f"link={'set (copy from ASC)' if ext_attrs.get('publicLink') else 'NOT SET'}")
+            # Beta app localizations: description on EVERY locale is a
+            # beta-review prerequisite; feedback email likewise required.
+            locs, _ = get_all(f'/apps/{app_id}/betaAppLocalizations?limit=200')
+            if not locs:
+                print("::warning::no betaAppLocalizations found; beta review "
+                      "submission will likely be rejected by Apple")
+            for loc in locs:
+                la = loc['attributes']
+                patch_attrs = {}
+                if not (la.get('description') or '').strip():
+                    patch_attrs['description'] = os.environ.get(
+                        'TF_BETA_DESCRIPTION', '个人媒体播放器测试。')
+                if not (la.get('feedbackEmail') or '').strip():
+                    patch_attrs['feedbackEmail'] = os.environ.get(
+                        'TF_TESTER_EMAIL', 'liu12jie345@icloud.com')
+                privacy_url = os.environ.get('TF_PRIVACY_POLICY_URL', '').strip()
+                if privacy_url and not (la.get('privacyPolicyUrl') or '').strip():
+                    patch_attrs['privacyPolicyUrl'] = privacy_url
+                elif not (la.get('privacyPolicyUrl') or '').strip():
+                    print(f"::warning::betaAppLocalization {la.get('locale')} has no "
+                          "privacyPolicyUrl (set TF_PRIVACY_POLICY_URL); this may "
+                          "block external beta review")
+                if patch_attrs:
+                    api('PATCH', f"/betaAppLocalizations/{loc['id']}", {'data': {
+                        'type': 'betaAppLocalizations', 'id': loc['id'],
+                        'attributes': patch_attrs}})
+                    print(f"::notice::betaAppLocalization {la.get('locale')} "
+                          f"filled {sorted(patch_attrs)}")
+            # Per-app beta review detail (contact/demo/notes).
+            try:
+                _, detail_resp = api('GET', f'/apps/{app_id}/betaAppReviewDetail')
+                detail = detail_resp.get('data') or {}
+                if detail.get('id'):
+                    da = detail.get('attributes') or {}
+                    missing = [k for k in ('contactFirstName', 'contactLastName',
+                                           'contactPhone', 'contactEmail')
+                               if not (da.get(k) or '').strip()]
+                    if missing:
+                        print(f"::warning::betaAppReviewDetail missing {missing}; "
+                              "fill in ASC Test Information or via TF_REVIEW_* env")
+                    detail_patch = {'demoAccountRequired': False}
+                    if not (da.get('notes') or '').strip():
+                        detail_patch['notes'] = os.environ.get(
+                            'TF_REVIEW_NOTES',
+                            '无需登录。个人媒体播放器，用户自行导入订阅源；应用不提供媒体内容。')
+                    for env_key, attr in (('TF_REVIEW_FIRST_NAME', 'contactFirstName'),
+                                          ('TF_REVIEW_LAST_NAME', 'contactLastName'),
+                                          ('TF_REVIEW_PHONE', 'contactPhone'),
+                                          ('TF_REVIEW_EMAIL', 'contactEmail')):
+                        if os.environ.get(env_key, '').strip():
+                            detail_patch[attr] = os.environ[env_key].strip()
+                    api('PATCH', f"/betaAppReviewDetails/{detail['id']}", {'data': {
+                        'type': 'betaAppReviewDetails', 'id': detail['id'],
+                        'attributes': detail_patch}})
+                    print(f"::notice::betaAppReviewDetail updated {sorted(detail_patch)}")
+            except ASCError as e:
+                print(f"::warning::betaAppReviewDetail step failed HTTP {e.code}: "
+                      f"{asc_error_summary(e)}")
+            # Add builds to external group, whatsNew, submit for beta review.
+            ext_existing, _ = get_all(f'/betaGroups/{ext_id}/relationships/builds?limit=200')
+            ext_existing_ids = {x['id'] for x in ext_existing}
+            review_states = {}
+            for platform in PLATFORMS:
+                bid = builds[platform]['id']
+                if bid not in ext_existing_ids:
+                    api('POST', f'/betaGroups/{ext_id}/relationships/builds',
+                        {'data': [{'type': 'builds', 'id': bid}]})
+                    print(f"::notice::{platform} build {BUILD_NUMBER} added to "
+                          f"external group '{ext_label}'")
+                try:
+                    bloc, _ = get_all(f'/builds/{bid}/betaBuildLocalizations?limit=200')
+                    zh = next((x for x in bloc
+                               if x['attributes'].get('locale') == 'zh-Hans'), None)
+                    whats_new = os.environ.get('TF_WHATS_NEW', '测试播放功能')
+                    if zh is None:
+                        api('POST', '/betaBuildLocalizations', {'data': {
+                            'type': 'betaBuildLocalizations',
+                            'attributes': {'locale': 'zh-Hans', 'whatsNew': whats_new},
+                            'relationships': {'build': {'data': {
+                                'type': 'builds', 'id': bid}}}}})
+                    elif not (zh['attributes'].get('whatsNew') or '').strip():
+                        api('PATCH', f"/betaBuildLocalizations/{zh['id']}", {'data': {
+                            'type': 'betaBuildLocalizations', 'id': zh['id'],
+                            'attributes': {'whatsNew': whats_new}}})
+                except ASCError as e:
+                    print(f"::warning::{platform} whatsNew step failed HTTP {e.code}: "
+                          f"{asc_error_summary(e)}")
+                submission = None
+                try:
+                    _, sub_resp = api('GET', f'/builds/{bid}/betaAppReviewSubmission')
+                    submission = sub_resp.get('data')
+                except ASCError as e:
+                    if e.code != 404:
+                        print(f"::warning::{platform} beta review lookup HTTP {e.code}: "
+                              f"{asc_error_summary(e)}")
+                if submission:
+                    review_states[platform] = (submission.get('attributes') or {}).get(
+                        'betaReviewState', 'EXISTS')
+                    print(f"::notice::{platform} build {BUILD_NUMBER} beta review "
+                          f"already submitted: {review_states[platform]}")
+                else:
+                    try:
+                        _, sub_created = api('POST', '/betaAppReviewSubmissions', {'data': {
+                            'type': 'betaAppReviewSubmissions',
+                            'relationships': {'build': {'data': {
+                                'type': 'builds', 'id': bid}}}}})
+                        review_states[platform] = ((sub_created.get('data') or {})
+                            .get('attributes') or {}).get('betaReviewState', 'SUBMITTED')
+                        print(f"::notice::{platform} build {BUILD_NUMBER} submitted "
+                              f"for Beta App Review: {review_states[platform]}")
+                    except ASCError as e:
+                        review_states[platform] = f'SUBMIT_FAILED_{e.code}'
+                        print(f"::warning::{platform} beta review submission failed "
+                              f"HTTP {e.code}: {asc_error_summary(e)}")
+            print(f"::notice::EXTERNAL build {BUILD_NUMBER} group='{ext_label}' "
+                  f"publicLinkEnabled={ext_attrs.get('publicLinkEnabled')} "
+                  f"review={review_states} - external install only after "
+                  "Beta App Review APPROVED; copy public link from ASC")
+        except ASCError as e:
+            print(f"::warning::external beta/public-link step failed HTTP {e.code}: "
+                  f"{asc_error_summary(e)} (internal release unaffected)")
     print(f"::notice::build {BUILD_NUMBER} ({PLATFORMS_LABEL}) is in internal group '{group_name}' - "
           "install/update from TestFlight, no manual step needed")
 except ASCError as e:
