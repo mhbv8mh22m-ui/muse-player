@@ -59,6 +59,8 @@ echo "Private key parses OK."
 # Manual signing via ASC API, FALLBACK ONLY (see signing strategy below).
 # It must not run before cloud-signed export.
 setup_manual_signing() {
+# $1: appstore (default, TF fallback) | adhoc (iOS Ad Hoc direct install)
+export MANUAL_PROFILE_KIND="${1:-appstore}"
 python3 - <<'PYEOF'
 # --- Manual signing setup via App Store Connect API -------------------------
 # Automatic signing cannot create a tvOS provisioning profile when the team
@@ -143,20 +145,40 @@ try:
     main_bid = bundle_id('com.liujie.museone.app')
     widget_bid = bundle_id('com.liujie.museone.app.widget')
 
-    PROFILES = [  # env var, base name, profile type, bundle id resource
-        ('PROFILE_IOS',    'Muse One iOS App Store',    'IOS_APP_STORE',  main_bid),
-        ('PROFILE_WIDGET', 'Muse One Widget App Store', 'IOS_APP_STORE',  widget_bid),
-        ('PROFILE_TVOS',   'Muse One tvOS App Store',   'TVOS_APP_STORE', main_bid),
-    ]
-    # Single-platform release: only create profiles for the platform(s)
-    # being built (iOS-only must not churn tvOS profiles, and vice versa).
-    _sel = os.environ.get('RELEASE_PLATFORMS_RESOLVED', 'both')
-    if _sel == 'ios':
-        PROFILES = [p for p in PROFILES if p[2] == 'IOS_APP_STORE']
-    elif _sel == 'tvos':
-        PROFILES = [p for p in PROFILES if p[2] == 'TVOS_APP_STORE']
+    ADHOC = os.environ.get('MANUAL_PROFILE_KIND') == 'adhoc'
+    DEVICES = []
+    if ADHOC:
+        # Ad Hoc profile must list every device allowed to install.
+        # Devices come from the developer account (registered UDIDs);
+        # none registered = Ad Hoc impossible, fail with a clear error.
+        DEVICES = get_all('/devices?filter[platform]=IOS&filter[status]=ENABLED&limit=200')
+        if not DEVICES:
+            raise ASCError(404, 'Ad Hoc: no ENABLED iOS devices registered in '
+                                'developer account; register the iPhone UDID in '
+                                'Certificates, Identifiers & Profiles > Devices first')
+        print('::notice::ADHOC devices=' + str(len(DEVICES)) + ' [' + ', '.join(
+            (d['attributes'].get('name') or '?') + '/' +
+            (d['attributes'].get('model') or d['attributes'].get('deviceClass') or '?')
+            for d in DEVICES) + ']')
+        PROFILES = [
+            ('PROFILE_IOS',    'Muse One iOS Ad Hoc',    'IOS_APP_ADHOC', main_bid),
+            ('PROFILE_WIDGET', 'Muse One Widget Ad Hoc', 'IOS_APP_ADHOC', widget_bid),
+        ]
+    else:
+        PROFILES = [  # env var, base name, profile type, bundle id resource
+            ('PROFILE_IOS',    'Muse One iOS App Store',    'IOS_APP_STORE',  main_bid),
+            ('PROFILE_WIDGET', 'Muse One Widget App Store', 'IOS_APP_STORE',  widget_bid),
+            ('PROFILE_TVOS',   'Muse One tvOS App Store',   'TVOS_APP_STORE', main_bid),
+        ]
+        # Single-platform release: only create profiles for the platform(s)
+        # being built (iOS-only must not churn tvOS profiles, and vice versa).
+        _sel = os.environ.get('RELEASE_PLATFORMS_RESOLVED', 'both')
+        if _sel == 'ios':
+            PROFILES = [p for p in PROFILES if p[2] == 'IOS_APP_STORE']
+        elif _sel == 'tvos':
+            PROFILES = [p for p in PROFILES if p[2] == 'TVOS_APP_STORE']
     # Delete same-named old profiles so recreation is idempotent
-    existing = get_all('/profiles?filter[profileType]=IOS_APP_STORE,TVOS_APP_STORE&limit=200')
+    existing = get_all('/profiles?filter[profileType]=IOS_APP_STORE,TVOS_APP_STORE,IOS_APP_ADHOC&limit=200')
     our_names = {p[1] for p in PROFILES}
     for p in existing:
         if p['attributes'].get('name') in our_names:
@@ -215,12 +237,16 @@ try:
         created = None
         for attempt_name in (name, f"{name} {os.environ.get('GITHUB_RUN_NUMBER','')}".strip()):
             try:
+                rel = {
+                    'bundleId': {'data': {'type': 'bundleIds', 'id': bid}},
+                    'certificates': {'data': [{'type': 'certificates', 'id': cert['id']}]}}
+                if ADHOC:
+                    rel['devices'] = {'data': [{'type': 'devices', 'id': d['id']}
+                                               for d in DEVICES]}
                 _, data = api('POST', '/profiles', {'data': {
                     'type': 'profiles',
                     'attributes': {'name': attempt_name, 'profileType': ptype},
-                    'relationships': {
-                        'bundleId': {'data': {'type': 'bundleIds', 'id': bid}},
-                        'certificates': {'data': [{'type': 'certificates', 'id': cert['id']}]}}}})
+                    'relationships': rel}})
                 created = data['data']; name = attempt_name; break
             except ASCError as e:
                 if e.code == 409 and attempt_name == name:
@@ -683,6 +709,124 @@ PLIST
   upload_ipa "$(cat /tmp/current-ipa-path)" || exit 65
   echo "::warning::$scheme uploaded with MANUAL signing fallback (cloud signing failed)"
 done
+# --- iOS Ad Hoc export (direct install, bypasses TestFlight invite) -------
+# Runs AFTER the TestFlight upload loop so manual Ad Hoc profiles/certs can
+# never contaminate the cloud-signed TF export. Only when iOS was built;
+# TF_ADHOC=0 disables. Produces adhoc/MuseOne-<build>.ipa + manifest.plist
+# (OTA) + install.html in the workspace (workflow uploads them as artifact),
+# and, when GH_TOKEN is available (workflow permissions contents:write),
+# publishes them to GitHub Release tag adhoc-<build> so the phone can
+# install over the air via itms-services. Ad Hoc IPA only installs on
+# devices whose UDID is registered in the developer account.
+if [ "${TF_ADHOC:-1}" != "0" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
+  echo "=== iOS Ad Hoc export (build $BUILD_NUMBER) ==="
+  setup_manual_signing adhoc
+  ADHOC_DIR="$PWD/adhoc"; rm -rf "$ADHOC_DIR"; mkdir -p "$ADHOC_DIR"
+  ADHOC_OK=0
+  for ADHOC_METHOD in release-testing ad-hoc; do
+    cat > /tmp/exportOptions-adhoc.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>method</key><string>$ADHOC_METHOD</string>
+<key>destination</key><string>export</string>
+<key>teamID</key><string>$TEAM_ID</string>
+<key>signingStyle</key><string>manual</string>
+<key>signingCertificate</key><string>$IDENTITY_HASH</string>
+<key>provisioningProfiles</key><dict>
+<key>com.liujie.museone.app</key><string>$PROFILE_IOS</string>
+<key>com.liujie.museone.app.widget</key><string>$PROFILE_WIDGET</string>
+</dict>
+<key>stripSwiftSymbols</key><true/>
+<key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+PLIST
+    rm -rf /tmp/Muse-iOS-export-adhoc
+    if xcodebuild -exportArchive -archivePath /tmp/Muse-iOS.xcarchive \
+      -exportPath /tmp/Muse-iOS-export-adhoc \
+      -exportOptionsPlist /tmp/exportOptions-adhoc.plist $AUTH > /tmp/adhoc-export.log 2>&1; then
+      ADHOC_OK=1; echo "Ad Hoc export method=$ADHOC_METHOD OK"; break
+    fi
+    echo "::warning::Ad Hoc export method=$ADHOC_METHOD failed, trying next"
+    grep -iE "error:|provisioning|signing|entitlement|method" /tmp/adhoc-export.log | tail -5 | while IFS= read -r line; do echo "::warning::adhoc export: $line"; done
+  done
+  if [ "$ADHOC_OK" != "1" ]; then
+    tail -50 /tmp/adhoc-export.log
+    echo "::error::iOS Ad Hoc export failed (TestFlight upload above already done)"
+    exit 65
+  fi
+  ADHOC_IPA=$(find /tmp/Muse-iOS-export-adhoc -maxdepth 1 -name '*.ipa' | head -1)
+  [ -n "$ADHOC_IPA" ] || { echo "::error::Ad Hoc export produced no IPA"; exit 65; }
+  # Verify: identity, distribution signer, embedded profile lists devices.
+  rm -rf /tmp/adhoc-inspect && mkdir -p /tmp/adhoc-inspect
+  (cd /tmp/adhoc-inspect && unzip -q "$ADHOC_IPA") || { echo "::error::Ad Hoc IPA unzip failed"; exit 65; }
+  ADHOC_APP=$(find /tmp/adhoc-inspect/Payload -maxdepth 1 -name '*.app' | head -1)
+  PB=/usr/libexec/PlistBuddy
+  A_BUNDLE=$($PB -c 'Print :CFBundleIdentifier' "$ADHOC_APP/Info.plist" 2>/dev/null || echo unknown)
+  A_VER=$($PB -c 'Print :CFBundleShortVersionString' "$ADHOC_APP/Info.plist" 2>/dev/null || echo unknown)
+  A_BUILD=$($PB -c 'Print :CFBundleVersion' "$ADHOC_APP/Info.plist" 2>/dev/null || echo unknown)
+  A_SIGNER=$(codesign -dvvv "$ADHOC_APP" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
+  A_DEVICES=0; A_PROFILE=unknown
+  if [ -f "$ADHOC_APP/embedded.mobileprovision" ]; then
+    security cms -D -i "$ADHOC_APP/embedded.mobileprovision" > /tmp/adhoc-emb.plist 2>/dev/null || true
+    A_PROFILE=$($PB -c 'Print :Name' /tmp/adhoc-emb.plist 2>/dev/null || echo unknown)
+    A_DEVICES=$($PB -c 'Print :ProvisionedDevices' /tmp/adhoc-emb.plist 2>/dev/null | grep -cE '^[[:space:]]+[A-Fa-f0-9-]{20,}' || true)
+  fi
+  echo "::notice::ADHOC IPA bundle=$A_BUNDLE version=$A_VER build=$A_BUILD signer=[$A_SIGNER] profile=[$A_PROFILE] provisionedDevices=$A_DEVICES"
+  if [ "$A_BUNDLE" != "com.liujie.museone.app" ] || [ "$A_BUILD" != "$BUILD_NUMBER" ] || [ "$A_DEVICES" -lt 1 ]; then
+    echo "::error::Ad Hoc IPA check failed bundle=$A_BUNDLE build=$A_BUILD devices=$A_DEVICES; refusing to publish"
+    exit 65
+  fi
+  case "$A_SIGNER" in *"Apple Distribution"*) ;; *) echo "::error::Ad Hoc signer not Apple Distribution: [$A_SIGNER]"; exit 65;; esac
+  cp "$ADHOC_IPA" "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa"
+  # OTA manifest: IPA URL is the predictable GitHub Release asset URL.
+  ADHOC_TAG="adhoc-$BUILD_NUMBER"
+  ADHOC_BASE="https://github.com/${GITHUB_REPOSITORY:-mhbv8mh22m-ui/muse-player}/releases/download/$ADHOC_TAG"
+  cat > "$ADHOC_DIR/manifest.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>items</key><array><dict>
+<key>assets</key><array><dict>
+<key>kind</key><string>software-package</string>
+<key>url</key><string>$ADHOC_BASE/MuseOne-$BUILD_NUMBER.ipa</string>
+</dict></array>
+<key>metadata</key><dict>
+<key>bundle-identifier</key><string>com.liujie.museone.app</string>
+<key>bundle-version</key><string>$A_VER</string>
+<key>kind</key><string>software</string>
+<key>title</key><string>MuseOne Player</string>
+</dict></dict></array></dict></plist>
+PLIST
+  ADHOC_INSTALL=$(python3 -c "import urllib.parse,sys;print('itms-services://?action=download-manifest&url='+urllib.parse.quote(sys.argv[1],safe=''))" "$ADHOC_BASE/manifest.plist")
+  cat > "$ADHOC_DIR/install.html" <<HTML
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MuseOne 直装</title></head><body style="font-family:-apple-system;text-align:center;padding:40px 20px">
+<h2>MuseOne Player $A_VER ($BUILD_NUMBER)</h2>
+<p><a href="$ADHOC_INSTALL" style="display:inline-block;background:#111;color:#fff;padding:16px 36px;border-radius:14px;text-decoration:none;font-size:20px">点此直装</a></p>
+<p>仅已注册 UDID 的设备可装。装完到 设置→通用→VPN与设备管理 信任开发者。</p>
+</body></html>
+HTML
+  echo "::notice::ADHOC files in adhoc/ size=$(stat -f%z "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa") sha256=$(shasum -a 256 "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa" | awk '{print $1}')"
+  echo "- Ad Hoc IPA: adhoc/MuseOne-$BUILD_NUMBER.ipa (devices=$A_DEVICES)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  if [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null; then
+    if gh release view "$ADHOC_TAG" >/dev/null 2>&1 || gh release create "$ADHOC_TAG" --title "MuseOne Ad Hoc $A_VER ($BUILD_NUMBER)" --notes "Ad Hoc direct install build $BUILD_NUMBER. Registered devices only."; then
+      if gh release upload "$ADHOC_TAG" "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa" "$ADHOC_DIR/manifest.plist" "$ADHOC_DIR/install.html" --clobber; then
+        echo "::notice::ADHOC published $ADHOC_BASE/MuseOne-$BUILD_NUMBER.ipa"
+        echo "::notice::ADHOC install link: $ADHOC_INSTALL"
+        echo "- Ad Hoc install: $ADHOC_INSTALL" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      else
+        echo "::error::Ad Hoc GitHub Release upload failed (IPA still in adhoc/ artifact)"
+        exit 65
+      fi
+    else
+      echo "::error::Ad Hoc GitHub Release create failed; workflow needs permissions contents:write + GH_TOKEN env (IPA still in adhoc/ artifact)"
+      exit 65
+    fi
+  else
+    echo "::warning::GH_TOKEN/gh unavailable: Ad Hoc IPA only in adhoc/ (workflow artifact); OTA link not published"
+  fi
+fi
 echo "ALL UPLOADED ($PLATFORMS_LABEL) - now adding build(s) to the internal TestFlight group automatically"
 # --- Add the new builds to the internal test group via ASC API --------------
 # Uploading alone does not make a build installable: it must belong to a
