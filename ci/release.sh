@@ -140,8 +140,8 @@ try:
         except ASCError as e:
             print(f"::warning::could not list capabilities for {identifier}: {e}")
         return b['id']
-    main_bid = bundle_id('com.liujie.muse.player')
-    widget_bid = bundle_id('com.liujie.muse.player.widget')
+    main_bid = bundle_id('com.liujie.museone.app')
+    widget_bid = bundle_id('com.liujie.museone.app.widget')
 
     PROFILES = [  # env var, base name, profile type, bundle id resource
         ('PROFILE_IOS',    'Muse One iOS App Store',    'IOS_APP_STORE',  main_bid),
@@ -380,43 +380,9 @@ def patch(path,payload):
     with urllib.request.urlopen(req,timeout=60) as resp:
         raw=resp.read(); return json.loads(raw) if raw else {}
 try:
-    apps=get('/apps?filter[bundleId]='+urllib.parse.quote('com.liujie.muse.player'))['data']
+    apps=get('/apps?filter[bundleId]='+urllib.parse.quote('com.liujie.museone.app'))['data']
     if not apps:
-        print("::error::ASC preflight: app com.liujie.muse.player not found"); sys.exit(1)
-    # Expire every 2.0 build: TestFlight surfaces the highest version, so
-    # live 2.0 builds (411/461, uninstallable) hide the 1.0 builds behind
-    # them. Expiring all 2.0 builds in preflight lets the 1.0 line show.
-    app_id=apps[0]['id']
-    expired,skipped,failed=[],0,[]
-    url=f"/builds?filter[app]={app_id}&include=preReleaseVersion&limit=200"
-    while url:
-        page=get(url)
-        prv={x['id']:x['attributes'] for x in page.get('included',[])
-             if x['type']=='preReleaseVersions'}
-        for b in page.get('data',[]):
-            rel=((b.get('relationships') or {}).get('preReleaseVersion') or {}).get('data') or {}
-            info=prv.get(rel.get('id')) or {}
-            if info.get('version')!='2.0': continue
-            a=b['attributes']
-            label=f"{info.get('platform')} 2.0({a.get('version')})"
-            if a.get('expired'):
-                skipped+=1; continue
-            if a.get('processingState')!='VALID':
-                skipped+=1; continue
-            try:
-                patch(f"/builds/{b['id']}",{'data':{'type':'builds','id':b['id'],
-                      'attributes':{'expired':True}}})
-                expired.append(label)
-            except urllib.error.HTTPError as e:
-                failed.append(f"{label} HTTP {e.code}")
-        nxt=(page.get('links') or {}).get('next')
-        url=nxt[len(API):] if nxt and nxt.startswith(API) else None
-    print(f"::notice::EXPIRE 2.0 builds expired=[{', '.join(expired) or 'none'}] "
-          f"already-expired-or-not-valid={skipped} failed=[{', '.join(failed) or 'none'}]")
-    if failed:
-        print("::error::could not expire all 2.0 builds; TestFlight would keep "
-              "hiding 1.0 builds, refusing to continue")
-        sys.exit(1)
+        print("::error::ASC preflight: app com.liujie.museone.app not found"); sys.exit(1)
     bn=os.environ['BUILD_NUMBER']
     dup=get(f"/builds?filter[app]={apps[0]['id']}&filter[version]={bn}&limit=10")['data']
     # Same build number on the other platform is fine; only same-platform
@@ -524,14 +490,14 @@ for scheme_dest in $SCHEME_LIST; do
       IPA_BUNDLE=$($PB -c 'Print :CFBundleIdentifier' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
       IPA_VER=$($PB -c 'Print :CFBundleShortVersionString' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
       IPA_BUILD=$($PB -c 'Print :CFBundleVersion' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
-      echo "::notice::$scheme IPA bundle=$IPA_BUNDLE version=$IPA_VER build=$IPA_BUILD (expect com.liujie.muse.player / build $BUILD_NUMBER)"
+      echo "::notice::$scheme IPA bundle=$IPA_BUNDLE version=$IPA_VER build=$IPA_BUILD (expect com.liujie.museone.app / build $BUILD_NUMBER)"
       IPA_ENCRYPTION=$($PB -c 'Print :ITSAppUsesNonExemptEncryption' "$APPDIR/Info.plist" 2>/dev/null || echo MISSING)
       echo "::notice::$scheme IPA ITSAppUsesNonExemptEncryption=$IPA_ENCRYPTION (expect false)"
       if [ "$IPA_ENCRYPTION" != "false" ]; then
         echo "::error::$scheme IPA ITSAppUsesNonExemptEncryption=$IPA_ENCRYPTION; export compliance would block TestFlight, refusing to upload"
         return 1
       fi
-      if [ "$IPA_BUNDLE" != "com.liujie.muse.player" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
+      if [ "$IPA_BUNDLE" != "com.liujie.museone.app" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
         echo "::error::$scheme IPA identity mismatch bundle=$IPA_BUNDLE build=$IPA_BUILD expected build $BUILD_NUMBER; refusing to upload"
         return 1
       fi
@@ -676,7 +642,7 @@ PLIST
   setup_manual_signing
   # Widget profile only exists/is needed for iOS; referencing it in a
   # tvOS-only manual export points at a profile that was never created.
-  if [ "$scheme" = "Muse-tvOS" ]; then WIDGET_PROFILE_ENTRY=""; else WIDGET_PROFILE_ENTRY="<key>com.liujie.muse.player.widget</key><string>Muse One Widget App Store</string>"; fi
+  if [ "$scheme" = "Muse-tvOS" ]; then WIDGET_PROFILE_ENTRY=""; else WIDGET_PROFILE_ENTRY="<key>com.liujie.museone.app.widget</key><string>Muse One Widget App Store</string>"; fi
   cat > /tmp/exportOptions-manual.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -687,7 +653,7 @@ PLIST
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>$IDENTITY_HASH</string>
 <key>provisioningProfiles</key><dict>
-<key>com.liujie.muse.player</key><string>$APP_PROFILE_NAME</string>
+<key>com.liujie.museone.app</key><string>$APP_PROFILE_NAME</string>
 $WIDGET_PROFILE_ENTRY
 </dict>
 <key>uploadSymbols</key><false/>
@@ -726,7 +692,7 @@ import base64, json, os, subprocess, sys, time
 import urllib.request, urllib.error, urllib.parse
 
 API = "https://api.appstoreconnect.apple.com/v1"
-BUNDLE_ID = "com.liujie.muse.player"
+BUNDLE_ID = "com.liujie.museone.app"
 GROUP_NAME = os.environ.get("TF_INTERNAL_GROUP", "缪斯群")
 BUILD_NUMBER = os.environ["BUILD_NUMBER"]
 WAIT_MINUTES = int(os.environ.get("TF_WAIT_MINUTES", "45"))
@@ -805,8 +771,37 @@ try:
         or next((g for g in groups if g['attributes'].get('name') == GROUP_NAME), None) \
         or (internal[0] if len(internal) == 1 else None)
     if group is None:
-        names = ', '.join(g['attributes'].get('name', '?') for g in groups) or 'none'
-        fail(f"internal TestFlight group '{GROUP_NAME}' not found (groups: {names})")
+        # New app record has no groups yet: create internal group with
+        # access to all builds, then add the account holder as tester.
+        _, created = api('POST', '/betaGroups', {'data': {
+            'type': 'betaGroups',
+            'attributes': {'name': GROUP_NAME, 'isInternalGroup': True,
+                           'hasAccessToAllBuilds': True},
+            'relationships': {'app': {'data': {'type': 'apps', 'id': app_id}}}}})
+        group = created['data']; groups.append(group); internal.append(group)
+        print(f"::notice::created internal TestFlight group '{GROUP_NAME}'")
+        tester_email = os.environ.get('TF_TESTER_EMAIL', 'liu12jie345@icloud.com')
+        try:
+            existing, _ = get_all('/betaTesters?filter[email]=' +
+                                  urllib.parse.quote(tester_email) + '&limit=200')
+            # betaTesters are app-scoped via groups; only reuse if linked to this app is unknown, try add, fallback create
+            added=False
+            for t in existing:
+                try:
+                    api('POST', f"/betaGroups/{group['id']}/relationships/betaTesters",
+                        {'data': [{'type': 'betaTesters', 'id': t['id']}]})
+                    added=True; print(f"::notice::tester {tester_email} added to '{GROUP_NAME}'"); break
+                except ASCError:
+                    pass
+            if not added:
+                api('POST', '/betaTesters', {'data': {
+                    'type': 'betaTesters',
+                    'attributes': {'email': tester_email, 'firstName': '刘', 'lastName': '杰'},
+                    'relationships': {'betaGroups': {'data': [
+                        {'type': 'betaGroups', 'id': group['id']}]}}}})
+                print(f"::notice::tester {tester_email} created in '{GROUP_NAME}'")
+        except ASCError as e:
+            print(f"::warning::could not add tester {tester_email}: {e}")
     group_id, group_name = group['id'], group['attributes'].get('name')
     print(f"internal TestFlight group: {group_name} ({group_id})")
     # Diagnostics + robustness: a tester may sit in a different internal
