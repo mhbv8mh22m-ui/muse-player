@@ -7,6 +7,15 @@
 #   3. both.
 # The flag file lets a single-platform run be chosen by a normal push,
 # without editing .github/workflows/release.yml (which Muse cannot push).
+# Release mode (ci/release-mode.txt, or RELEASE_MODE env var):
+#   adhoc      iOS: archive -> Ad Hoc direct-install export/publish only.
+#              TestFlight export/upload and the ASC group wait are skipped,
+#              so an account-side TestFlight problem cannot block the
+#              direct-install link. tvOS (if selected) still goes to
+#              TestFlight exactly as before.
+#   testflight archive -> TestFlight upload + ASC group wait, plus the
+#              Ad Hoc export afterwards (TF_ADHOC=0 disables that part).
+# Flip the marker file and push to switch modes; no workflow edit needed.
 set -eu
 for v in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY TEAM_ID; do
   eval "val=\${$v:-}"
@@ -34,7 +43,25 @@ case "$RELEASE_PLATFORMS_RESOLVED" in
   *) echo "::error::RELEASE_PLATFORMS='$RELEASE_PLATFORMS_RAW' invalid; use ios, tvos or both (env var or ci/release-platforms.txt)"; exit 1 ;;
 esac
 export RELEASE_PLATFORMS_RESOLVED PLATFORMS_CSV PLATFORMS_LABEL
-echo "::notice::RELEASE platforms=$RELEASE_PLATFORMS_RESOLVED ($PLATFORMS_LABEL)"
+# --- Release mode: adhoc (direct install only) vs testflight (default) ---
+RELEASE_MODE_RAW="${RELEASE_MODE:-}"
+if [ -z "$RELEASE_MODE_RAW" ] && [ -f ci/release-mode.txt ]; then
+  RELEASE_MODE_RAW=$(grep -v '^[[:space:]]*#' ci/release-mode.txt | grep -v '^[[:space:]]*$' | head -1 || true)
+fi
+RELEASE_MODE=$(printf %s "${RELEASE_MODE_RAW:-testflight}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+case "$RELEASE_MODE" in
+  adhoc) ;;
+  testflight|tf) RELEASE_MODE="testflight" ;;
+  *) echo "::error::RELEASE_MODE='$RELEASE_MODE_RAW' invalid; use adhoc or testflight (env var or ci/release-mode.txt)"; exit 1 ;;
+esac
+# Ad Hoc direct install is iOS-only. A tvOS-only run keeps the exact old
+# TestFlight behaviour instead of silently producing nothing installable.
+if [ "$RELEASE_MODE" = "adhoc" ] && [ "$RELEASE_PLATFORMS_RESOLVED" = "tvos" ]; then
+  echo "::warning::RELEASE mode=adhoc has no tvOS direct install; tvOS-only run falls back to testflight mode"
+  RELEASE_MODE="testflight"
+fi
+export RELEASE_MODE
+echo "::notice::RELEASE platforms=$RELEASE_PLATFORMS_RESOLVED ($PLATFORMS_LABEL) mode=$RELEASE_MODE"
 echo "- Release platforms: $PLATFORMS_LABEL" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 # App Store Connect requires apps built with the iOS 26 SDK (Xcode 26+).
 # The macos-15 runner defaults to Xcode 16.4 but also has Xcode 26.x
@@ -429,22 +456,51 @@ try:
     # signed uninstallable.
     try:
         certs=get('/certificates?limit=200')['data']
+        # Hard allow-list: ONLY these two development types may ever be
+        # revoked here. DISTRIBUTION (Apple-managed cloud signing) and
+        # IOS_DISTRIBUTION certs are never touched by cleanup; revoking
+        # one can make builds it signed uninstallable.
+        DEV_TYPES=('DEVELOPMENT','IOS_DEVELOPMENT')
         dev=[c for c in certs if c['attributes'].get('certificateType')
-             in ('DEVELOPMENT','IOS_DEVELOPMENT')]
-        revoked=0
+             in DEV_TYPES]
+        revoked=0; revoke_failed=[]
         for c in dev:
+            ctype=c['attributes'].get('certificateType')
+            if ctype not in DEV_TYPES:  # defense in depth, unreachable
+                print(f"::warning::CERTS refusing to revoke non-development "
+                      f"certificate type {ctype}")
+                continue
             req=urllib.request.Request(API+f"/certificates/{c['id']}",
                 method='DELETE',headers={"Authorization":f"Bearer {jwt}"})
             try:
                 with urllib.request.urlopen(req,timeout=60): pass
                 revoked+=1
             except Exception as e:
+                # One failure must not stop the rest of the cleanup.
+                revoke_failed.append(c['attributes'].get('serialNumber'))
                 print(f"::warning::revoke development certificate "
                       f"{c['attributes'].get('serialNumber')} failed: {e}")
         if dev:
             print(f"::notice::CERTS cleaned development certs: revoked "
                   f"{revoked}/{len(dev)} (archive will mint a fresh one)")
             certs=get('/certificates?limit=200')['data']
+            remaining_dev=[c for c in certs
+                if c['attributes'].get('certificateType') in DEV_TYPES]
+            if revoked==0 and remaining_dev:
+                print(f"::warning::CERTS-ALERT revoked 0/{len(dev)} "
+                      f"development certificates and {len(remaining_dev)} "
+                      "remain - the account may still be at Apple's "
+                      "certificate maximum and the archive below may fail "
+                      "with 'maximum number of certificates'. Check the "
+                      "ASC key has Admin role, or revoke development "
+                      "certificates manually at developer.apple.com > "
+                      "Certificates. Distribution certificates were NOT "
+                      "touched.")
+            elif remaining_dev:
+                print(f"::warning::CERTS partial cleanup: "
+                      f"{len(remaining_dev)} development certificate(s) "
+                      f"remain (failed serials: {revoke_failed}); archive "
+                      "proceeds, watch for maximum-certificates error")
         desc=[]
         for c in certs:
             a=c['attributes']
@@ -452,8 +508,14 @@ try:
                         f":exp={a.get('expirationDate')}:serial={a.get('serialNumber')}")
         print(f"::notice::CERTS count={len(certs)} ["+'; '.join(desc)+"]")
     except Exception as e:
-        print(f"::warning::certificate cleanup/list failed: {e}")
-    print(f"::notice::ASC preflight OK, uploading build {bn}")
+        print(f"::warning::CERTS-ALERT certificate cleanup/list failed "
+              f"entirely: {e} - if development certificates are at Apple's "
+              "maximum, the archive below will fail; distribution "
+              "certificates were NOT touched")
+    _mode=os.environ.get('RELEASE_MODE','testflight')
+    print(f"::notice::ASC preflight OK, build {bn} mode={_mode} "
+          + ("(Ad Hoc direct install; TestFlight skipped)"
+             if _mode=='adhoc' else "(uploading to TestFlight)"))
 except urllib.error.HTTPError as e:
     print(f"::error::ASC preflight HTTP {e.code}: key/issuer/.p8 mismatch or key lacks Admin role")
     sys.exit(1)
@@ -512,6 +574,15 @@ for scheme_dest in $SCHEME_LIST; do
   # manual-fallback IPA is not Apple Distribution signed.
   if [ -n "$APP_PATH" ] && [ -d "$APP_PATH/Frameworks" ]; then
     echo "::notice::$scheme archive nested frameworks: $(find "$APP_PATH/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) | wc -l | tr -d ' ') ($ARCHIVE_LABEL)"
+  fi
+  # Ad Hoc mode: iOS archive is done; skip TestFlight export/upload so a
+  # TestFlight-side account problem cannot block the direct-install link.
+  # The Ad Hoc export below reuses this archive. tvOS never takes this
+  # branch (mode resolution already fell back for tvOS-only runs, and a
+  # both-platform run still uploads tvOS to TestFlight as before).
+  if [ "$RELEASE_MODE" = "adhoc" ] && [ "$scheme" = "Muse-iOS" ]; then
+    echo "::notice::RELEASE mode=adhoc: skipping TestFlight export/upload for $scheme; Ad Hoc direct-install export runs after the archive loop"
+    continue
   fi
   # altool platform enum is appletvos, NOT tvos (invalid -t value made
   # tvOS uploads fail to land while the run still went green pre-guard).
@@ -733,15 +804,19 @@ PLIST
   echo "::warning::$scheme uploaded with MANUAL signing fallback (cloud signing failed)"
 done
 # --- iOS Ad Hoc export (direct install, bypasses TestFlight invite) -------
-# Runs AFTER the TestFlight upload loop so manual Ad Hoc profiles/certs can
-# never contaminate the cloud-signed TF export. Only when iOS was built;
-# TF_ADHOC=0 disables. Produces adhoc/MuseOne-<build>.ipa + manifest.plist
+# Runs AFTER the archive/TestFlight loop so manual Ad Hoc profiles/certs
+# can never contaminate the cloud-signed TF export. Only when iOS was
+# built; TF_ADHOC=0 disables it in testflight mode (adhoc mode always
+# exports: it is the deliverable). Produces adhoc/MuseOne-<build>.ipa +
+# manifest.plist
 # (OTA) + install.html in the workspace (workflow uploads them as artifact),
 # and, when GH_TOKEN is available (workflow permissions contents:write),
 # publishes them to GitHub Release tag adhoc-<build> so the phone can
 # install over the air via itms-services. Ad Hoc IPA only installs on
 # devices whose UDID is registered in the developer account.
-if [ "${TF_ADHOC:-1}" = "1" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
+ADHOC_PUBLISHED=0
+ADHOC_VERIFIED=0
+if { [ "$RELEASE_MODE" = "adhoc" ] || [ "${TF_ADHOC:-1}" = "1" ]; } && [ -d /tmp/Muse-iOS.xcarchive ]; then
   echo "=== iOS Ad Hoc export (build $BUILD_NUMBER) ==="
   setup_manual_signing adhoc
   ADHOC_DIR="$PWD/adhoc"; rm -rf "$ADHOC_DIR"; mkdir -p "$ADHOC_DIR"
@@ -775,7 +850,11 @@ PLIST
   done
   if [ "$ADHOC_OK" != "1" ]; then
     tail -50 /tmp/adhoc-export.log
-    echo "::error::iOS Ad Hoc export failed (TestFlight upload above already done)"
+    if [ "$RELEASE_MODE" = "adhoc" ]; then
+      echo "::error::iOS Ad Hoc export failed in adhoc mode; no direct-install link this run"
+    else
+      echo "::error::iOS Ad Hoc export failed (TestFlight upload above already done)"
+    fi
     exit 65
   fi
   ADHOC_IPA=$(find /tmp/Muse-iOS-export-adhoc -maxdepth 1 -name '*.ipa' | head -1)
@@ -832,23 +911,173 @@ PLIST
 HTML
   echo "::notice::ADHOC files in adhoc/ size=$(stat -f%z "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa") sha256=$(shasum -a 256 "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa" | awk '{print $1}')"
   echo "- Ad Hoc IPA: adhoc/MuseOne-$BUILD_NUMBER.ipa (devices=$A_DEVICES)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  # --- Publish: GitHub Release (IPA + manifest) + backup manifest -------
+  # Primary: Release tag adhoc-<build> holds IPA, manifest.plist and
+  # install.html. Backup: manifest-<build>.plist (small text file only,
+  # NEVER the IPA) committed to the adhoc branch via the contents API,
+  # served redirect-free from raw.githubusercontent.com. OTA manifest
+  # fetch is the fragile step (Release assets redirect to signed S3
+  # URLs); the raw backup gives a second, independent manifest URL for
+  # the same IPA. Backup failure only warns; it never fails the run.
+  ADHOC_REPO="${GITHUB_REPOSITORY:-mhbv8mh22m-ui/muse-player}"
+  ADHOC_IPA_URL="$ADHOC_BASE/MuseOne-$BUILD_NUMBER.ipa"
+  ADHOC_MANIFEST_URL="$ADHOC_BASE/manifest.plist"
+  ADHOC_BACKUP_MANIFEST_URL=""
+  ADHOC_BACKUP_INSTALL=""
+  ADHOC_PRIMARY_OK=0
   if [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null; then
     if gh release view "$ADHOC_TAG" >/dev/null 2>&1 || gh release create "$ADHOC_TAG" --title "MuseOne Ad Hoc $A_VER ($BUILD_NUMBER)" --notes "Ad Hoc direct install build $BUILD_NUMBER. Registered devices only."; then
       if gh release upload "$ADHOC_TAG" "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa" "$ADHOC_DIR/manifest.plist" "$ADHOC_DIR/install.html" --clobber; then
-        echo "::notice::ADHOC published $ADHOC_BASE/MuseOne-$BUILD_NUMBER.ipa"
+        ADHOC_PRIMARY_OK=1
+        echo "::notice::ADHOC published $ADHOC_IPA_URL"
         echo "::notice::ADHOC install link: $ADHOC_INSTALL"
         echo "- Ad Hoc install: $ADHOC_INSTALL" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
       else
-        echo "::error::Ad Hoc GitHub Release upload failed (IPA still in adhoc/ artifact)"
-        exit 65
+        echo "::error::Ad Hoc GitHub Release upload failed (IPA still in adhoc/ artifact); trying backup manifest publish"
       fi
     else
-      echo "::error::Ad Hoc GitHub Release create failed; workflow needs permissions contents:write + GH_TOKEN env (IPA still in adhoc/ artifact)"
-      exit 65
+      echo "::error::Ad Hoc GitHub Release create failed; workflow needs permissions contents:write + GH_TOKEN env (IPA still in adhoc/ artifact); trying backup manifest publish"
+    fi
+    # Backup manifest on the adhoc branch. Best-effort: every step is
+    # checked explicitly and any failure returns 1 to a warning only.
+    publish_backup_manifest() {
+      _path="manifest-$BUILD_NUMBER.plist"
+      if ! gh api "repos/$ADHOC_REPO/branches/adhoc" >/dev/null 2>&1; then
+        _default=$(gh api "repos/$ADHOC_REPO" --jq .default_branch 2>/dev/null) || return 1
+        [ -n "$_default" ] || return 1
+        _sha=$(gh api "repos/$ADHOC_REPO/git/ref/heads/$_default" --jq .object.sha 2>/dev/null) || return 1
+        [ -n "$_sha" ] || return 1
+        gh api -X POST "repos/$ADHOC_REPO/git/refs" \
+          -f ref="refs/heads/adhoc" -f sha="$_sha" >/dev/null 2>&1 || return 1
+        echo "created adhoc branch from $_default for backup manifests"
+      fi
+      _existing_sha=$(gh api "repos/$ADHOC_REPO/contents/$_path?ref=adhoc" --jq .sha 2>/dev/null || true)
+      _b64=$(base64 < "$ADHOC_DIR/manifest.plist" | tr -d '\n') || return 1
+      if [ -n "$_existing_sha" ]; then
+        gh api -X PUT "repos/$ADHOC_REPO/contents/$_path" \
+          -f message="Ad Hoc manifest build $BUILD_NUMBER" \
+          -f content="$_b64" -f branch="adhoc" -f sha="$_existing_sha" >/dev/null 2>&1 || return 1
+      else
+        gh api -X PUT "repos/$ADHOC_REPO/contents/$_path" \
+          -f message="Ad Hoc manifest build $BUILD_NUMBER" \
+          -f content="$_b64" -f branch="adhoc" >/dev/null 2>&1 || return 1
+      fi
+      return 0
+    }
+    if publish_backup_manifest; then
+      ADHOC_BACKUP_MANIFEST_URL="https://raw.githubusercontent.com/$ADHOC_REPO/adhoc/manifest-$BUILD_NUMBER.plist"
+      ADHOC_BACKUP_INSTALL=$(python3 -c "import urllib.parse,sys;print('itms-services://?action=download-manifest&url='+urllib.parse.quote(sys.argv[1],safe=''))" "$ADHOC_BACKUP_MANIFEST_URL")
+      echo "::notice::ADHOC backup manifest published $ADHOC_BACKUP_MANIFEST_URL"
+      echo "::notice::ADHOC backup install link: $ADHOC_BACKUP_INSTALL"
+      echo "- Ad Hoc backup install: $ADHOC_BACKUP_INSTALL" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    else
+      echo "::warning::ADHOC backup manifest publish to adhoc branch failed; primary Release link above is unaffected"
     fi
   else
     echo "::warning::GH_TOKEN/gh unavailable: Ad Hoc IPA only in adhoc/ (workflow artifact); OTA link not published"
   fi
+  if [ "$ADHOC_PRIMARY_OK" = "1" ] || [ -n "$ADHOC_BACKUP_MANIFEST_URL" ]; then
+    ADHOC_PUBLISHED=1
+  fi
+  # --- Post-publish self-check ------------------------------------------
+  # Follow redirects and prove: IPA URL answers 200/206, each published
+  # manifest answers 200, parses as a plist, and carries the expected
+  # bundle id + this build's IPA URL. Failure prints an error annotation
+  # but never deletes the published links (they may still work on the
+  # phone; a human decides). Retries cover CDN propagation lag.
+  if [ "$ADHOC_PUBLISHED" = "1" ]; then
+    if ADHOC_MANIFEST_URL="$ADHOC_MANIFEST_URL" \
+       ADHOC_BACKUP_MANIFEST_URL="$ADHOC_BACKUP_MANIFEST_URL" \
+       ADHOC_IPA_URL="$ADHOC_IPA_URL" ADHOC_PRIMARY_OK="$ADHOC_PRIMARY_OK" \
+       python3 - <<'PYEOF'
+import os, plistlib, sys, time, urllib.request, urllib.error
+ipa_url = os.environ['ADHOC_IPA_URL']
+manifests = []
+if os.environ.get('ADHOC_PRIMARY_OK') == '1':
+    manifests.append(('primary', os.environ['ADHOC_MANIFEST_URL']))
+if os.environ.get('ADHOC_BACKUP_MANIFEST_URL'):
+    manifests.append(('backup', os.environ['ADHOC_BACKUP_MANIFEST_URL']))
+def fetch(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.status, r.read()
+last = ''
+for attempt in range(1, 4):
+    try:
+        # Range GET instead of HEAD: some signed-URL backends reject HEAD.
+        status, _ = fetch(ipa_url, {'Range': 'bytes=0-0'})
+        assert status in (200, 206), f'IPA HTTP {status}'
+        verified, failed = [], []
+        for label, url in manifests:
+            try:
+                status, body = fetch(url)
+                assert status == 200, f'HTTP {status}'
+                doc = plistlib.loads(body)
+                item = doc['items'][0]
+                bundle = item['metadata']['bundle-identifier']
+                assert bundle == 'com.liujie.muse.player', f'bundle {bundle}'
+                asset = item['assets'][0]['url']
+                assert asset == ipa_url, f'asset url {asset}'
+                verified.append(label)
+                print(f'::notice::ADHOC verified {label} manifest={url} '
+                      f'ipa={ipa_url} bundle={bundle} http=200')
+            except Exception as e:
+                failed.append(f'{label}: {e}')
+        # One verified manifest + reachable IPA is a usable install
+        # link; the other copy may just be CDN propagation lag (raw
+        # branch content especially), so warn instead of failing.
+        if verified:
+            if failed:
+                print('::warning::ADHOC self-check partial: '
+                      + '; '.join(failed)
+                      + ' (verified copy above is the one to use)')
+            sys.exit(0)
+        raise AssertionError('no manifest verified (' + '; '.join(failed) + ')')
+    except Exception as e:
+        last = str(e)
+        print(f'ADHOC self-check attempt {attempt}/3 failed: {e}')
+        if attempt < 3:
+            time.sleep(10)
+print(f'::error::ADHOC self-check FAILED after 3 attempts: {last} '
+      '(published links left in place, NOT deleted; try the backup '
+      'install link, and check the Release assets manually)')
+sys.exit(1)
+PYEOF
+    then
+      ADHOC_VERIFIED=1
+    else
+      ADHOC_VERIFIED=0
+    fi
+  fi
+  # Nothing published at all is a hard failure (previous behaviour),
+  # now reached only after the backup path also had its chance.
+  if [ "$ADHOC_PUBLISHED" != "1" ] && [ -n "${GH_TOKEN:-}" ]; then
+    echo "::error::Ad Hoc publish failed on both Release and adhoc-branch backup (IPA still in adhoc/ artifact)"
+    exit 65
+  fi
+fi
+# Ad Hoc mode, iOS only: nothing was uploaded to TestFlight, so the ASC
+# group wait below has nothing to wait for and must not drag (or fail)
+# the direct-install deliverable. The install link is the result; it
+# must be published AND self-checked for this run to call itself done.
+if [ "$RELEASE_MODE" = "adhoc" ] && [ "$RELEASE_PLATFORMS_RESOLVED" = "ios" ]; then
+  if [ "$ADHOC_PUBLISHED" != "1" ]; then
+    echo "::error::RELEASE mode=adhoc but no Ad Hoc install link was published (GH_TOKEN/gh missing?); IPA is in the adhoc/ workflow artifact only"
+    exit 65
+  fi
+  if [ "$ADHOC_VERIFIED" != "1" ]; then
+    echo "::error::RELEASE mode=adhoc: install link published but post-publish self-check failed (see ADHOC self-check error above); links left published for manual try"
+    exit 65
+  fi
+  echo "::notice::RELEASE mode=adhoc (iOS only): skipping TestFlight/ASC group wait; Ad Hoc install link above is verified"
+  echo "DONE - $PLATFORMS_LABEL Ad Hoc direct-install link published and verified (TestFlight skipped, ci/release-mode.txt)"
+  exit 0
+fi
+if [ "$RELEASE_MODE" = "adhoc" ]; then
+  # both-platform adhoc run: only tvOS went to TestFlight; do not wait
+  # for an iOS ASC build that was never uploaded.
+  PLATFORMS_CSV="TV_OS"; export PLATFORMS_CSV
+  echo "::warning::RELEASE mode=adhoc with both platforms: iOS is Ad Hoc only, ASC wait below covers tvOS only"
 fi
 echo "ALL UPLOADED ($PLATFORMS_LABEL) - now adding build(s) to the internal TestFlight group automatically"
 # --- Add the new builds to the internal test group via ASC API --------------
