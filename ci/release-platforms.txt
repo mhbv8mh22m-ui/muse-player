@@ -1,5 +1,5 @@
 # Which platform(s) ci/release.sh builds/uploads on the next
 # "Release to TestFlight" run: ios | tvos | both
-# Current: tvos (tvOS only).
+# Current: ios (iOS only, incl. Ad Hoc direct-install export).
 # Change to "ios" or "tvos" (and push) for a single-platform release.
-tvos
+ios
