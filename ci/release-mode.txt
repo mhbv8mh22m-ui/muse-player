@@ -1,0 +1,11 @@
+# Release mode for ci/release.sh on the next "Release to TestFlight" run:
+#   adhoc      iOS archive -> Ad Hoc direct-install link only.
+#              TestFlight export/upload + ASC group wait are skipped, so a
+#              TestFlight account-side problem cannot block direct install.
+#   testflight TestFlight upload + ASC group wait (Ad Hoc export still
+#              runs afterwards unless TF_ADHOC=0).
+# Current: adhoc (TestFlight install is blocked account-side; direct
+# install to the registered iPhone is the deliverable).
+# Change to "testflight" (and push) to switch back. tvOS is unaffected:
+# tvOS-only runs always use TestFlight.
+adhoc
