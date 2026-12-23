@@ -142,8 +142,8 @@ try:
         except ASCError as e:
             print(f"::warning::could not list capabilities for {identifier}: {e}")
         return b['id']
-    main_bid = bundle_id('com.liujie.museone.app')
-    widget_bid = bundle_id('com.liujie.museone.app.widget')
+    main_bid = bundle_id('com.liujie.muse.player')
+    widget_bid = bundle_id('com.liujie.muse.player.widget')
 
     ADHOC = os.environ.get('MANUAL_PROFILE_KIND') == 'adhoc'
     DEVICES = []
@@ -406,9 +406,9 @@ def patch(path,payload):
     with urllib.request.urlopen(req,timeout=60) as resp:
         raw=resp.read(); return json.loads(raw) if raw else {}
 try:
-    apps=get('/apps?filter[bundleId]='+urllib.parse.quote('com.liujie.museone.app'))['data']
+    apps=get('/apps?filter[bundleId]='+urllib.parse.quote('com.liujie.muse.player'))['data']
     if not apps:
-        print("::error::ASC preflight: app com.liujie.museone.app not found"); sys.exit(1)
+        print("::error::ASC preflight: app com.liujie.muse.player not found"); sys.exit(1)
     bn=os.environ['BUILD_NUMBER']
     dup=get(f"/builds?filter[app]={apps[0]['id']}&filter[version]={bn}&limit=10")['data']
     # Same build number on the other platform is fine; only same-platform
@@ -524,14 +524,14 @@ for scheme_dest in $SCHEME_LIST; do
       IPA_BUNDLE=$($PB -c 'Print :CFBundleIdentifier' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
       IPA_VER=$($PB -c 'Print :CFBundleShortVersionString' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
       IPA_BUILD=$($PB -c 'Print :CFBundleVersion' "$APPDIR/Info.plist" 2>/dev/null || echo unknown)
-      echo "::notice::$scheme IPA bundle=$IPA_BUNDLE version=$IPA_VER build=$IPA_BUILD (expect com.liujie.museone.app / build $BUILD_NUMBER)"
+      echo "::notice::$scheme IPA bundle=$IPA_BUNDLE version=$IPA_VER build=$IPA_BUILD (expect com.liujie.muse.player / build $BUILD_NUMBER)"
       IPA_ENCRYPTION=$($PB -c 'Print :ITSAppUsesNonExemptEncryption' "$APPDIR/Info.plist" 2>/dev/null || echo MISSING)
       echo "::notice::$scheme IPA ITSAppUsesNonExemptEncryption=$IPA_ENCRYPTION (expect false)"
       if [ "$IPA_ENCRYPTION" != "false" ]; then
         echo "::error::$scheme IPA ITSAppUsesNonExemptEncryption=$IPA_ENCRYPTION; export compliance would block TestFlight, refusing to upload"
         return 1
       fi
-      if [ "$IPA_BUNDLE" != "com.liujie.museone.app" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
+      if [ "$IPA_BUNDLE" != "com.liujie.muse.player" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
         echo "::error::$scheme IPA identity mismatch bundle=$IPA_BUNDLE build=$IPA_BUILD expected build $BUILD_NUMBER; refusing to upload"
         return 1
       fi
@@ -676,7 +676,7 @@ PLIST
   setup_manual_signing
   # Widget profile only exists/is needed for iOS; referencing it in a
   # tvOS-only manual export points at a profile that was never created.
-  if [ "$scheme" = "Muse-tvOS" ]; then WIDGET_PROFILE_ENTRY=""; else WIDGET_PROFILE_ENTRY="<key>com.liujie.museone.app.widget</key><string>Muse One Widget App Store</string>"; fi
+  if [ "$scheme" = "Muse-tvOS" ]; then WIDGET_PROFILE_ENTRY=""; else WIDGET_PROFILE_ENTRY="<key>com.liujie.muse.player.widget</key><string>Muse One Widget App Store</string>"; fi
   cat > /tmp/exportOptions-manual.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -687,7 +687,7 @@ PLIST
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>$IDENTITY_HASH</string>
 <key>provisioningProfiles</key><dict>
-<key>com.liujie.museone.app</key><string>$APP_PROFILE_NAME</string>
+<key>com.liujie.muse.player</key><string>$APP_PROFILE_NAME</string>
 $WIDGET_PROFILE_ENTRY
 </dict>
 <key>uploadSymbols</key><false/>
@@ -718,7 +718,7 @@ done
 # publishes them to GitHub Release tag adhoc-<build> so the phone can
 # install over the air via itms-services. Ad Hoc IPA only installs on
 # devices whose UDID is registered in the developer account.
-if [ "${TF_ADHOC:-1}" != "0" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
+if [ "${TF_ADHOC:-0}" = "1" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
   echo "=== iOS Ad Hoc export (build $BUILD_NUMBER) ==="
   setup_manual_signing adhoc
   ADHOC_DIR="$PWD/adhoc"; rm -rf "$ADHOC_DIR"; mkdir -p "$ADHOC_DIR"
@@ -734,8 +734,8 @@ if [ "${TF_ADHOC:-1}" != "0" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>$IDENTITY_HASH</string>
 <key>provisioningProfiles</key><dict>
-<key>com.liujie.museone.app</key><string>$PROFILE_IOS</string>
-<key>com.liujie.museone.app.widget</key><string>$PROFILE_WIDGET</string>
+<key>com.liujie.muse.player</key><string>$PROFILE_IOS</string>
+<key>com.liujie.muse.player.widget</key><string>$PROFILE_WIDGET</string>
 </dict>
 <key>stripSwiftSymbols</key><true/>
 <key>manageAppVersionAndBuildNumber</key><false/>
@@ -773,7 +773,7 @@ PLIST
     A_DEVICES=$($PB -c 'Print :ProvisionedDevices' /tmp/adhoc-emb.plist 2>/dev/null | grep -cE '^[[:space:]]+[A-Fa-f0-9-]{20,}' || true)
   fi
   echo "::notice::ADHOC IPA bundle=$A_BUNDLE version=$A_VER build=$A_BUILD signer=[$A_SIGNER] profile=[$A_PROFILE] provisionedDevices=$A_DEVICES"
-  if [ "$A_BUNDLE" != "com.liujie.museone.app" ] || [ "$A_BUILD" != "$BUILD_NUMBER" ] || [ "$A_DEVICES" -lt 1 ]; then
+  if [ "$A_BUNDLE" != "com.liujie.muse.player" ] || [ "$A_BUILD" != "$BUILD_NUMBER" ] || [ "$A_DEVICES" -lt 1 ]; then
     echo "::error::Ad Hoc IPA check failed bundle=$A_BUNDLE build=$A_BUILD devices=$A_DEVICES; refusing to publish"
     exit 65
   fi
@@ -791,7 +791,7 @@ PLIST
 <key>url</key><string>$ADHOC_BASE/MuseOne-$BUILD_NUMBER.ipa</string>
 </dict></array>
 <key>metadata</key><dict>
-<key>bundle-identifier</key><string>com.liujie.museone.app</string>
+<key>bundle-identifier</key><string>com.liujie.muse.player</string>
 <key>bundle-version</key><string>$A_VER</string>
 <key>kind</key><string>software</string>
 <key>title</key><string>MuseOne Player</string>
@@ -844,7 +844,7 @@ import base64, json, os, subprocess, sys, time
 import urllib.request, urllib.error, urllib.parse
 
 API = "https://api.appstoreconnect.apple.com/v1"
-BUNDLE_ID = "com.liujie.museone.app"
+BUNDLE_ID = "com.liujie.muse.player"
 GROUP_NAME = os.environ.get("TF_INTERNAL_GROUP", "缪斯群")
 BUILD_NUMBER = os.environ["BUILD_NUMBER"]
 WAIT_MINUTES = int(os.environ.get("TF_WAIT_MINUTES", "45"))
@@ -1208,7 +1208,7 @@ try:
     # TF_EXTERNAL=0 disables. The full public link is NOT printed: this
     # repo is public and Actions annotations are world-readable; copy
     # the link from ASC > TestFlight > external group instead.
-    if os.environ.get('TF_EXTERNAL', '1') != '0':
+    if os.environ.get('TF_EXTERNAL', '0') == '1':
         try:
             ext_name = os.environ.get('TF_EXTERNAL_GROUP', '刘杰')
             try:
