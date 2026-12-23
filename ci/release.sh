@@ -718,7 +718,7 @@ done
 # publishes them to GitHub Release tag adhoc-<build> so the phone can
 # install over the air via itms-services. Ad Hoc IPA only installs on
 # devices whose UDID is registered in the developer account.
-if [ "${TF_ADHOC:-0}" = "1" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
+if [ "${TF_ADHOC:-1}" = "1" ] && [ -d /tmp/Muse-iOS.xcarchive ]; then
   echo "=== iOS Ad Hoc export (build $BUILD_NUMBER) ==="
   setup_manual_signing adhoc
   ADHOC_DIR="$PWD/adhoc"; rm -rf "$ADHOC_DIR"; mkdir -p "$ADHOC_DIR"
