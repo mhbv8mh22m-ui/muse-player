@@ -777,7 +777,7 @@ PLIST
     echo "::error::Ad Hoc IPA check failed bundle=$A_BUNDLE build=$A_BUILD devices=$A_DEVICES; refusing to publish"
     exit 65
   fi
-  case "$A_SIGNER" in *"Apple Distribution"*) ;; *) echo "::error::Ad Hoc signer not Apple Distribution: [$A_SIGNER]"; exit 65;; esac
+  case "$A_SIGNER" in *"Apple Distribution"*|*"iPhone Distribution"*) ;; *) echo "::error::Ad Hoc signer not Distribution: [$A_SIGNER]"; exit 65;; esac
   cp "$ADHOC_IPA" "$ADHOC_DIR/MuseOne-$BUILD_NUMBER.ipa"
   # OTA manifest: IPA URL is the predictable GitHub Release asset URL.
   ADHOC_TAG="adhoc-$BUILD_NUMBER"
